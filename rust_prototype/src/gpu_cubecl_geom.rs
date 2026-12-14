@@ -47,8 +47,8 @@ pub(crate) const SURF_STRIDE: u32 = crate::geometry::flat::SURF_PARAM_STRIDE as 
 /// Mirrors `gr_surf_eval`.
 #[cube]
 pub(crate) fn surf_eval(
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
+    idata: &[i32],
+    fdata: &[f64],
     surf_params_off: u32,
     surf_type_off: u32,
     s_idx: u32,
@@ -181,8 +181,8 @@ pub(crate) fn dist_cyl(
 /// `s_idx`; `1e30` for no forward hit. Mirrors `gr_surf_dist`.
 #[cube]
 pub(crate) fn surf_dist(
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
+    idata: &[i32],
+    fdata: &[f64],
     surf_params_off: u32,
     surf_type_off: u32,
     s_idx: u32,
@@ -288,8 +288,8 @@ pub(crate) fn surf_dist(
 /// Mirrors `gr_cell_contains`.
 #[cube]
 pub(crate) fn cell_contains(
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
+    idata: &[i32],
+    fdata: &[f64],
     surf_params_off: u32,
     surf_type_off: u32,
     region_op_off: u32,
@@ -360,14 +360,7 @@ pub(crate) fn cell_contains(
 /// Reflect a unit direction about an axis-aligned / general plane (in a
 /// length-3 `dir` array, mutated in place). Mirrors `gr_reflect_direction`.
 #[cube]
-pub(crate) fn reflect_dir(
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
-    surf_params_off: u32,
-    surf_type_off: u32,
-    s_idx: u32,
-    dir: &mut Array<f64>,
-) {
+pub(crate) fn reflect_dir(idata: &[i32], fdata: &[f64], surf_params_off: u32, surf_type_off: u32, s_idx: u32, dir: &mut [f64]) {
     let t = idata[(surf_type_off + s_idx) as usize];
     let p = (surf_params_off + s_idx * SURF_STRIDE) as usize;
     if t == SURF_PLANE_X {
@@ -399,8 +392,8 @@ pub(crate) fn reflect_dir(
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cross_or_die(
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
+    idata: &[i32],
+    fdata: &[f64],
     surf_params_off: u32,
     surf_type_off: u32,
     bc: i32,
@@ -409,7 +402,7 @@ pub(crate) fn cross_or_die(
     px: &mut f64,
     py: &mut f64,
     pz: &mut f64,
-    dir: &mut Array<f64>,
+    dir: &mut [f64],
     alive: &mut u32,
 ) {
     if bc == BC_VACUUM {
@@ -450,8 +443,8 @@ pub(crate) fn cross_or_die(
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn find_cell(
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
+    idata: &[i32],
+    fdata: &[f64],
     surf_params_off: u32,
     surf_type_off: u32,
     region_op_off: u32,
@@ -472,15 +465,15 @@ pub(crate) fn find_cell(
     wx: f64,
     wy: f64,
     wz: f64,
-    st_cell: &mut Array<i32>,
-    st_offx: &mut Array<f64>,
-    st_offy: &mut Array<f64>,
-    st_offz: &mut Array<f64>,
-    st_has_lat: &mut Array<i32>,
-    st_lat_id: &mut Array<i32>,
-    st_lat_ix: &mut Array<i32>,
-    st_lat_iy: &mut Array<i32>,
-    st_lat_iz: &mut Array<i32>,
+    st_cell: &mut [i32],
+    st_offx: &mut [f64],
+    st_offy: &mut [f64],
+    st_offz: &mut [f64],
+    st_has_lat: &mut [i32],
+    st_lat_id: &mut [i32],
+    st_lat_ix: &mut [i32],
+    st_lat_iy: &mut [i32],
+    st_lat_iz: &mut [i32],
 ) -> u32 {
     let mut depth = u32::new(0);
     let mut cur_univ = root_universe;
@@ -634,8 +627,8 @@ pub(crate) fn find_cell(
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trace_step(
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
+    idata: &[i32],
+    fdata: &[f64],
     surf_params_off: u32,
     surf_type_off: u32,
     surf_bc_off: u32,
@@ -652,16 +645,16 @@ pub(crate) fn trace_step(
     dy: f64,
     dz: f64,
     depth: u32,
-    st_cell: &mut Array<i32>,
-    st_offx: &mut Array<f64>,
-    st_offy: &mut Array<f64>,
-    st_offz: &mut Array<f64>,
-    st_has_lat: &mut Array<i32>,
-    st_lat_id: &mut Array<i32>,
-    st_lat_ix: &mut Array<i32>,
-    st_lat_iy: &mut Array<i32>,
-    st_lat_iz: &mut Array<i32>,
-    out: &mut Array<f64>,
+    st_cell: &mut [i32],
+    st_offx: &mut [f64],
+    st_offy: &mut [f64],
+    st_offz: &mut [f64],
+    st_has_lat: &mut [i32],
+    st_lat_id: &mut [i32],
+    st_lat_ix: &mut [i32],
+    st_lat_iy: &mut [i32],
+    st_lat_iz: &mut [i32],
+    out: &mut [f64],
 ) {
     let big = f64::new(1e30_f32);
     let mut best_dist = big;

@@ -118,18 +118,10 @@ fn cubecl_ce_transport_runs() {
         seeds.push((p.state(), p.stream()));
     }
 
-    let device = cubecl::cuda::CudaDevice::default();
+    let device = cubecl::Device::Cuda(cubecl::cuda::CudaDevice::default());
     let cegen = match std::panic::catch_unwind(|| {
-        ce::ce_generation::<cubecl::cuda::CudaRuntime>(
-            &device,
-            &scene,
-            &mat_kt,
-            &pos,
-            &dir,
-            &e,
-            &seeds,
-            10_000,
-            n * 4,
+        ce::ce_generation(
+            &device, &scene, &mat_kt, &pos, &dir, &e, &seeds, 10_000, n * 4,
         )
     }) {
         Ok(g) => g,

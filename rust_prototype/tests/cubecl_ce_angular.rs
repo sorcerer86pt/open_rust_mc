@@ -66,7 +66,7 @@ fn cubecl_ce_angular_matches_cpu() {
         }
     };
 
-    let device = cubecl::cuda::CudaDevice::default();
+    let device = cubecl::Device::Cuda(cubecl::cuda::CudaDevice::default());
     let n_samp = 200_000usize;
     // Test energies spanning the fast/intermediate range where elastic
     // angular structure matters (eV).
@@ -100,7 +100,7 @@ fn cubecl_ce_angular_matches_cpu() {
             }
             let _ = &mut es;
             let gpu = match std::panic::catch_unwind(|| {
-                ce::sample_mu_gpu::<cubecl::cuda::CudaRuntime>(&device, &packed, &es, &xb, &xm)
+                ce::sample_mu_gpu(&device, &packed, &es, &xb, &xm)
             }) {
                 Ok(g) => g,
                 Err(_) => {

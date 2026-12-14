@@ -65,7 +65,7 @@ fn cubecl_ce_fission_matches_cpu() {
         }
     };
 
-    let device = cubecl::cuda::CudaDevice::default();
+    let device = cubecl::Device::Cuda(cubecl::cuda::CudaDevice::default());
     let n_samp = 200_000usize;
     // Incident energies: thermal-ish, intermediate, fast.
     let test_e = [2.53e-2, 1.0e3, 1.0e5, 1.0e6, 2.0e6, 6.0e6];
@@ -101,7 +101,7 @@ fn cubecl_ce_fission_matches_cpu() {
                 .collect();
             let e_in = vec![e; n_samp];
             let gpu = match std::panic::catch_unwind(|| {
-                ce::sample_fission_gpu::<cubecl::cuda::CudaRuntime>(&device, &packed, &e_in, &seeds)
+                ce::sample_fission_gpu(&device, &packed, &e_in, &seeds)
             }) {
                 Ok(g) => g,
                 Err(_) => {

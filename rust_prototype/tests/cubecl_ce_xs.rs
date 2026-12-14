@@ -107,7 +107,7 @@ fn cubecl_ce_total_xs_matches_cpu() {
         v
     };
 
-    let device = cubecl::cuda::CudaDevice::default();
+    let device = cubecl::Device::Cuda(cubecl::cuda::CudaDevice::default());
     let mut worst_rel = 0.0f64;
     let mut n_checked = 0usize;
 
@@ -121,7 +121,7 @@ fn cubecl_ce_total_xs_matches_cpu() {
         let packed = ce::pack_ce(&ce_nucs);
 
         let gpu = std::panic::catch_unwind(|| {
-            ce::total_micro_xs::<cubecl::cuda::CudaRuntime>(&device, &packed, &energies)
+            ce::total_micro_xs(&device, &packed, &energies)
         });
         let gpu = match gpu {
             Ok(v) => v,

@@ -302,15 +302,15 @@ pub fn pack_scene(
 /// local array (avoids `&mut` scalar out-params).
 #[cube]
 fn surf_normal(
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
+    idata: &[i32],
+    fdata: &[f64],
     surf_params_off: u32,
     surf_type_off: u32,
     s_idx: u32,
     x: f64,
     y: f64,
     z: f64,
-    n: &mut Array<f64>,
+    n: &mut [f64],
 ) {
     let t = idata[(surf_type_off + s_idx) as usize];
     let p = (surf_params_off + s_idx * SURF_STRIDE) as usize;
@@ -380,11 +380,11 @@ fn surf_normal(
 
 #[cube(launch_unchecked)]
 fn raycast(
-    meta: &Array<u32>,
-    idata: &Array<i32>,
-    fdata: &Array<f64>,
-    cam: &Array<f64>,
-    out: &mut Array<u32>,
+    meta: &[u32],
+    idata: &[i32],
+    fdata: &[f64],
+    cam: &[f64],
+    out: &mut [u32],
 ) {
     let width = meta[M_WIDTH];
     let height = meta[M_HEIGHT];
@@ -756,17 +756,7 @@ fn raycast(
                                 let mut ny = -rdy;
                                 let mut nz = -rdz;
                                 if best >= 0i32 {
-                                    surf_normal(
-                                        idata,
-                                        fdata,
-                                        surf_params_off,
-                                        surf_type_off,
-                                        u32::cast_from(best),
-                                        hx,
-                                        hy,
-                                        hz,
-                                        &mut normal,
-                                    );
+                                    surf_normal(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(best), hx, hy, hz, normal.as_mut_slice());
                                     nx = normal[0];
                                     ny = normal[1];
                                     nz = normal[2];
@@ -1007,14 +997,14 @@ fn clamp255(v: f64) -> f64 {
 
 /// Render the scene to a packed-RGB (`0xRRGGBB`) buffer on the given
 /// CubeCL runtime. Width × height pixels, row-major.
-pub fn render_rgb<R: Runtime>(
-    device: &R::Device,
+pub fn render_rgb(
+    device: &cubecl::Device,
     packed: &PackedScene,
     cam: &CameraParams,
     width: u32,
     height: u32,
 ) -> Vec<u32> {
-    let client = R::client(device);
+    let client = device.client();
 
     let mut meta = packed.meta.clone();
     meta[M_WIDTH] = width;
@@ -1043,15 +1033,15 @@ pub fn render_rgb<R: Runtime>(
 
     // SAFETY: unchecked launch, so indices must stay in range: `out` holds exactly `n_pixels` entries and the kernel writes only when `pid < width*height`, which equals `n_pixels` (both come from the same `meta`). The blob offsets in `meta` come from `pack_scene` and index within `idata`/`fdata`.
     unsafe {
-        raycast::launch_unchecked::<R>(
+        raycast::launch_unchecked(
             &client,
             CubeCount::Static(blocks, 1, 1),
             CubeDim::new_1d(threads_per_block),
-            ArrayArg::from_raw_parts(meta_h, meta.len()),
-            ArrayArg::from_raw_parts(idata_h, packed.idata.len()),
-            ArrayArg::from_raw_parts(fdata_h, packed.fdata.len()),
-            ArrayArg::from_raw_parts(cam_h, cam_arr.len()),
-            ArrayArg::from_raw_parts(out_h.clone(), n_pixels),
+            BufferArg::from_raw_parts(meta_h, meta.len()),
+            BufferArg::from_raw_parts(idata_h, packed.idata.len()),
+            BufferArg::from_raw_parts(fdata_h, packed.fdata.len()),
+            BufferArg::from_raw_parts(cam_h, cam_arr.len()),
+            BufferArg::from_raw_parts(out_h.clone(), n_pixels),
         );
     }
 
@@ -1064,14 +1054,9 @@ pub fn render_rgb<R: Runtime>(
 /// Convenience: render on the default WGPU device (Vulkan / Metal /
 /// DX12 / WebGPU — whatever the platform offers). Always available
 /// since the `wgpu` runtime is a hard dependency.
-pub fn render_rgb_wgpu(
-    packed: &PackedScene,
-    cam: &CameraParams,
-    width: u32,
-    height: u32,
-) -> Vec<u32> {
-    let device = cubecl::wgpu::WgpuDevice::default();
-    render_rgb::<cubecl::wgpu::WgpuRuntime>(&device, packed, cam, width, height)
+pub fn render_rgb_wgpu(packed: &PackedScene, cam: &CameraParams, width: u32, height: u32) -> Vec<u32> {
+    let device = cubecl::Device::Wgpu(cubecl::wgpu::WgpuDevice::default());
+    render_rgb(&device, packed, cam, width, height)
 }
 
 #[cfg(test)]

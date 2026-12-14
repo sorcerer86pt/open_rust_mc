@@ -23,7 +23,7 @@ cudarc = { version = "0.19", features = ["cuda-version-from-build-system", "cubl
 # fast paths. Alpha crate — pinned exact. This is the migration
 # target that replaces the hand-maintained gpu/cuda/*.cu kernels +
 # cudarc (see the transport-port + cudarc-removal tasks).
-cubecl = { version = "=0.10.0", features = ["wgpu"] }
+cubecl = { version = "=0.11.4", features = ["wgpu"] }
 rayon = "1"
 clap = { version = "4", features = ["derive"] }
 thiserror = "2"
@@ -144,7 +144,9 @@ default = []
 # `cuda` enables both the legacy cudarc/.cu backend AND CubeCL's CUDA
 # runtime (so the same #[cube] kernels can compile to CUDA C, not just
 # SPIR-V — this dodges the Vulkan-only private-Array bug cubecl#1336).
-cuda = ["cudarc", "cubecl/cuda"]
+# `cuda-cpp` keeps CubeCL 0.11 on the CUDA C++/NVRTC path: its default
+# LLVM backend hangs compiling the const-XS transport kernel.
+cuda = ["cudarc", "cubecl/cuda", "cubecl/cuda-cpp"]
 preview = ["rust-mc-sim/preview", "dep:minifb"]
 # In-terminal cross-section viewer for `preview_scene --tui`. Pulls in
 # ratatui (+ its re-exported crossterm). Independent of `preview` — the
