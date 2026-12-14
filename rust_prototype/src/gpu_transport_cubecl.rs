@@ -403,8 +403,8 @@ fn const_xs_kernel(
                                         local_alive = u32::new(0);
                                     } else {
                                         let mu = 2.0 * pcg_uniform(lrng.as_mut_slice()) - 1.0;
-                                        let phi = f64::new(2.0) * f64::new(3.141592653589793) * pcg_uniform(lrng.as_mut_slice());
-                                        let sq = (f64::new(1.0) - mu * mu).sqrt();
+                                        let phi = 2.0f64 * 3.141592653589793f64 * pcg_uniform(lrng.as_mut_slice());
+                                        let sq = (1.0f64 - mu * mu).sqrt();
                                         ddir[0] = sq * phi.cos();
                                         ddir[1] = sq * phi.sin();
                                         ddir[2] = mu;

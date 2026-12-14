@@ -853,7 +853,7 @@ pub fn pack_fission(f: &FissionCe) -> PackedFission {
 /// Mirrors WattLaw::lookup_lin_lin.
 #[cube]
 fn fis_lin_lin(fdata: &[f64], goff: u32, voff: u32, n: u32, e: f64) -> f64 {
-    let mut out = f64::new(0.0);
+    let mut out = f64::new(0.0_f32);
     if n >= 1u32 {
         let g0 = fdata[goff as usize];
         let glast = fdata[(goff + n - 1u32) as usize];
@@ -1049,7 +1049,7 @@ fn fis_sample_energy(idata: &[i32], fdata: &[f64], e_in: f64, rng: &mut [u64]) -
                     let xi2 = ce_uniform_f(rng);
                     let xi3 = fmax_small(ce_uniform_f(rng));
                     let xi4 = ce_uniform_f(rng);
-                    let c = (FRAC_PI_2_CE * xi2).cos();
+                    let c = (1.5707963267948966f64 * xi2).cos();
                     let w = -a * (xi1.ln() + c * c * xi3.ln());
                     let term = a * a * b / 4.0;
                     let e_out = w + term + (2.0 * xi4 - 1.0) * (a * a * b * w).sqrt();
@@ -1077,11 +1077,7 @@ fn fis_sample_energy(idata: &[i32], fdata: &[f64], e_in: f64, rng: &mut [u64]) -
                     let xi3 = fmax_small(ce_uniform_f(rng));
                     let e_out = select(
                         law == 2i32,
-                        -theta
-                            * (xi1.ln()
-                                + (FRAC_PI_2_CE * xi2).cos()
-                                    * (FRAC_PI_2_CE * xi2).cos()
-                                    * xi3.ln()),
+                        -theta * (xi1.ln() + (1.5707963267948966f64 * xi2).cos() * (1.5707963267948966f64 * xi2).cos() * xi3.ln()),
                         -theta * (xi1 * xi2).ln(),
                     );
                     acc = e_out;
@@ -1524,13 +1520,13 @@ fn ce_elastic_scatter(
         let sigma = (kt / a).sqrt();
         let u1 = fmax_small(ce_uniform_f(rng));
         let u2 = ce_uniform_f(rng);
-        let r1 = sigma * (f64::new(-2.0) * u1.ln()).sqrt();
-        vtx = r1 * (f64::new(2.0) * PI_CE * u2).cos();
-        vty = r1 * (f64::new(2.0) * PI_CE * u2).sin();
+        let r1 = sigma * (-2.0f64 * u1.ln()).sqrt();
+        vtx = r1 * (2.0f64 * PI_CE * u2).cos();
+        vty = r1 * (2.0f64 * PI_CE * u2).sin();
         let u3 = fmax_small(ce_uniform_f(rng));
         let u4 = ce_uniform_f(rng);
-        let r2 = sigma * (f64::new(-2.0) * u3.ln()).sqrt();
-        vtz = r2 * (f64::new(2.0) * PI_CE * u4).cos();
+        let r2 = sigma * (-2.0f64 * u3.ln()).sqrt();
+        vtz = r2 * (2.0f64 * PI_CE * u4).cos();
     }
     let v_n = (2.0 * e_in).sqrt();
     let vnx = dir[0] * v_n;
@@ -1551,7 +1547,7 @@ fn ce_elastic_scatter(
     let xi_bin = ce_uniform_f(rng);
     let xi_mu = ce_uniform_f(rng);
     let mu_cm = sample_mu_at_base(idata, fdata, ang_i_base + ni * ang_stride_i, ang_f_base + ni * ang_stride_f, e_rel, xi_bin, xi_mu);
-    let phi = f64::new(2.0) * PI_CE * ce_uniform_f(rng);
+    let phi = 2.0f64 * PI_CE * ce_uniform_f(rng);
     // rotate the relative-velocity unit vector by (mu_cm, phi), scale by
     // vcn, add the CM velocity → lab outgoing velocity.
     let mut rel = Array::<f64>::new(3usize);
@@ -1728,11 +1724,7 @@ fn fis_sample_energy_base(
                     let e1 = (1.0f64 - r) * ea_lo + r * eb_lo;
                     let ek = (1.0f64 - r) * ea_hi + r * eb_hi;
                     let span = el_hi - el_lo;
-                    let adjusted = select(
-                        span.abs() < 1e-30f64,
-                        e_out,
-                        e1 + (e_out - el_lo) * (ek - e1) / span,
-                    );
+                    let adjusted = select(span.abs() < 1e-30f64, e_out, e1 + (e_out - el_lo) * (ek - e1) / span);
                     let floor = f64::new(1e-5_f32);
                     out = select(adjusted > floor, adjusted, floor);
                 }
@@ -1757,7 +1749,7 @@ fn fis_sample_energy_base(
                     let xi2 = ce_uniform_f(rng);
                     let xi3 = fmax_small(ce_uniform_f(rng));
                     let xi4 = ce_uniform_f(rng);
-                    let c = (FRAC_PI_2_CE * xi2).cos();
+                    let c = (1.5707963267948966f64 * xi2).cos();
                     let w = -a * (xi1.ln() + c * c * xi3.ln());
                     let term = a * a * b / 4.0;
                     let e_out = w + term + (2.0 * xi4 - 1.0) * (a * a * b * w).sqrt();
@@ -1780,12 +1772,8 @@ fn fis_sample_energy_base(
                     let xi1 = fmax_small(ce_uniform_f(rng));
                     let xi2 = ce_uniform_f(rng);
                     let xi3 = fmax_small(ce_uniform_f(rng));
-                    let cc = (FRAC_PI_2_CE * xi2).cos();
-                    let e_out = select(
-                        law == 2i32,
-                        -theta * (xi1.ln() + cc * cc * xi3.ln()),
-                        -theta * (xi1 * xi2).ln(),
-                    );
+                    let cc = (1.5707963267948966f64 * xi2).cos();
+                    let e_out = select(law == 2i32, -theta * (xi1.ln() + cc * cc * xi3.ln()), -theta * (xi1 * xi2).ln());
                     acc = e_out;
                     if e_out > 0.0f64 && e_out <= max_e {
                         done = true;
@@ -2016,7 +2004,7 @@ fn ce_transport_kernel(
                         sum_t += nd * st;
                     }
                     let xi_coll = fmax_small(ce_uniform_f(lrng.as_mut_slice()));
-                    let d_coll = select(sum_t > f64::new(0.0), -(xi_coll.ln()) / sum_t, f64::new(1e30));
+                    let d_coll = select(sum_t > 0.0f64, -(xi_coll.ln()) / sum_t, 1e30f64);
                     trace_step(
                         idata, fdata, surf_params_off, surf_type_off, surf_bc_off,
                         region_op_off, region_arg_off, cell_region_off_a, cell_region_len_a,
@@ -2039,7 +2027,7 @@ fn ce_transport_kernel(
                             lc_coll += 1;
                             // pick nuclide ∝ Σ_t,nuc.
                             let xi_nuc = ce_uniform_f(lrng.as_mut_slice()) * sum_t;
-                            let mut cum = f64::new(0.0);
+                            let mut cum = f64::new(0.0_f32);
                             let mut hit_local = u32::new(0);
                             let mut found = false;
                             for j in 0..list_len {
@@ -2156,7 +2144,7 @@ fn ce_transport_kernel(
                                 e,
                             );
                             let s_tot = s_el + s_inel + s_n2n + s_fis + s_cap;
-                            let xi_rxn = ce_uniform_f(lrng.as_mut_slice()) * select(s_tot > f64::new(0.0), s_tot, f64::new(1.0));
+                            let xi_rxn = ce_uniform_f(lrng.as_mut_slice()) * select(s_tot > 0.0f64, s_tot, 1.0f64);
                             let a = fdata[(awr_f + hit_ni) as usize];
 
                             if xi_rxn < s_el {
@@ -2248,16 +2236,7 @@ fn ce_transport_kernel(
 #[cube]
 fn ce_nu(idata: &[i32], fdata: &[f64], ce_i: u32, ce_f: u32, nuc_hdr: u32, ni: u32) -> f64 {
     // Probe fission σ at ~1 MeV; if > 0 the nuclide is fissile.
-    let s_fis = ce_macro_rx(
-        idata,
-        fdata,
-        ce_i,
-        ce_f,
-        nuc_hdr,
-        ni,
-        RX_FISSION as u32,
-        1.0e6f64,
-    );
+    let s_fis = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_FISSION as u32, 1.0e6f64);
     select(s_fis > 0.0f64, 2.5f64, 0.0f64)
 }
 

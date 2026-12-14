@@ -22,8 +22,10 @@
 //!  - **Mutable scalars must be constructed**, e.g. `f64::new(x)` /
 //!    `i32::new(n)`, not assigned from a raw Rust literal (a raw literal
 //!    is comptime-typed and can't be reassigned from a runtime value).
-//!  - **`f64::new` takes an `f32`** — full-precision constants come from
-//!    the uploaded `fdata` buffer, not literals.
+//!  - **`f64::new` takes an `f32`**, so `f64::new(1e-300)` is 0.0. Write
+//!    full-precision constants as typed literals (`1e-300f64`) in
+//!    expressions. Keep `f64::new(x_f32)` only to initialise a variable
+//!    (see above), and only with values f32 holds well enough.
 //!  - **No `&mut` scalar out-params** and **`.min`/`.max` are ambiguous**
 //!    (`FloatOps` vs `Ord`); `select(cond, a, b)` covers both.
 //!  - **No per-thread scratch** — surface values are evaluated on demand
@@ -804,9 +806,9 @@ fn raycast(
                                 // Composite the (fully opaque) hit under whatever
                                 // translucent fluid the ray already passed through,
                                 // then terminate this ray.
-                                acc_r += trans * rr * lit;
-                                acc_g += trans * gg * lit;
-                                acc_b += trans * bb * lit;
+                                acc_r = acc_r + trans * rr * lit;
+                                acc_g = acc_g + trans * gg * lit;
+                                acc_b = acc_b + trans * bb * lit;
                                 trans = 0.0f64;
                                 done = true;
                             } else {

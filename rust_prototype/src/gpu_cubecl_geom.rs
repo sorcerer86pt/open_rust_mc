@@ -263,14 +263,9 @@ pub(crate) fn surf_dist(
                                 );
                             } else {
                                 if t == SURF_PLANE_GENERAL {
-                                    let denom =
-                                        fdata[p] * dx + fdata[p + 1] * dy + fdata[p + 2] * dz;
+                                    let denom = fdata[p] * dx + fdata[p + 1] * dy + fdata[p + 2] * dz;
                                     if denom.abs() > 1e-300f64 {
-                                        let tv = (fdata[p + 3]
-                                            - (fdata[p] * px
-                                                + fdata[p + 1] * py
-                                                + fdata[p + 2] * pz))
-                                            / denom;
+                                        let tv = (fdata[p + 3] - (fdata[p] * px + fdata[p + 1] * py + fdata[p + 2] * pz)) / denom;
                                         out = select(tv > tol, tv, big);
                                     }
                                 }
@@ -306,30 +301,12 @@ pub(crate) fn cell_contains(
         let op = idata[(region_op_off + r_off + i) as usize];
         let arg = idata[(region_arg_off + r_off + i) as usize];
         if op == REGION_HALFSPACE_POS {
-            let v = surf_eval(
-                idata,
-                fdata,
-                surf_params_off,
-                surf_type_off,
-                u32::cast_from(arg),
-                x,
-                y,
-                z,
-            );
+            let v = surf_eval(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(arg), x, y, z);
             stack[sp] = select(v > 0.0f64, 1u32, 0u32);
             sp += 1;
         } else {
             if op == REGION_HALFSPACE_NEG {
-                let v = surf_eval(
-                    idata,
-                    fdata,
-                    surf_params_off,
-                    surf_type_off,
-                    u32::cast_from(arg),
-                    x,
-                    y,
-                    z,
-                );
+                let v = surf_eval(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(arg), x, y, z);
                 stack[sp] = select(v < 0.0f64, 1u32, 0u32);
                 sp += 1;
             } else {
@@ -775,18 +752,10 @@ pub(crate) fn grid_axis(pos: f64, d: f64, pitch: f64, idx: i32, cur_best: f64) -
     let mut best = cur_best;
     if d.abs() > 1e-300f64 {
         let fwd = d > 0.0f64;
-        let target = select(
-            fwd,
-            f64::cast_from(idx + 1i32) * pitch,
-            f64::cast_from(idx) * pitch,
-        );
+        let target = select(fwd, f64::cast_from(idx + 1i32) * pitch, f64::cast_from(idx) * pitch);
         let mut tt = (target - pos) / d;
         if tt <= 0.0f64 {
-            let nxt = select(
-                fwd,
-                f64::cast_from(idx + 2i32) * pitch,
-                f64::cast_from(idx - 1i32) * pitch,
-            );
+            let nxt = select(fwd, f64::cast_from(idx + 2i32) * pitch, f64::cast_from(idx - 1i32) * pitch);
             tt = (nxt - pos) / d;
         }
         if tt > 0.0f64 && tt < best {
