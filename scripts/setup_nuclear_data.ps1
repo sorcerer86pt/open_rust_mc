@@ -127,7 +127,7 @@ if ($All -or $Endf8) {
 if ($All -or $Vii1) {
     Write-Host "`n[3/4] ENDF/B-VII.1 HDF5 (legacy)" -ForegroundColor Cyan
     Download-And-Extract `
-        -Url "https://anl.box.com/shared/static/9igk353lmfgbpvhq3556nb4h6fheanzb.xz" `
+        -Url "https://anl.box.com/shared/static/9igk353zpy8fn9ttvtrqgzvw1vtejoz6.xz" `
         -OutDir "$DataDir/endfb-vii.1-hdf5" `
         -Label "endfb-vii.1-hdf5"
 } else {
@@ -138,7 +138,7 @@ if ($All -or $Vii1) {
 if ($All -or $Jeff) {
     Write-Host "`n[4/4] JEFF-3.3 HDF5" -ForegroundColor Cyan
     Download-And-Extract `
-        -Url "https://anl.box.com/shared/static/3v7pru88pgm6f67sh6vcsod97m52asof.xz" `
+        -Url "https://anl.box.com/shared/static/4jwkvrr9pxlruuihcrgti75zde6g7bum.xz" `
         -OutDir "$DataDir/jeff-3.3-hdf5" `
         -Label "jeff-3.3-hdf5"
 } else {

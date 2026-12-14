@@ -30,8 +30,8 @@ set -euo pipefail
 # ── Mirror URLs (kept in lockstep with setup_nuclear_data.ps1) ──────────────
 URL_ENDF81="https://anl.box.com/shared/static/6qr7jezzihkj9p9esl5jn19qgpujyjyz.xz"
 URL_ENDF80="https://anl.box.com/shared/static/uhbxlrx7hvxqw27psymfbhi7bx7s6u6a.xz"
-URL_VII1="https://anl.box.com/shared/static/9igk353lmfgbpvhq3556nb4h6fheanzb.xz"
-URL_JEFF="https://anl.box.com/shared/static/3v7pru88pgm6f67sh6vcsod97m52asof.xz"
+URL_VII1="https://anl.box.com/shared/static/9igk353zpy8fn9ttvtrqgzvw1vtejoz6.xz"
+URL_JEFF="https://anl.box.com/shared/static/4jwkvrr9pxlruuihcrgti75zde6g7bum.xz"
 
 # Default data dir = <repo-root>/data, resolved from this script's location so
 # it works regardless of the caller's cwd. Overridable with --data-dir.
