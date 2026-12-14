@@ -89,7 +89,7 @@ fn parse_bc(s: &str) -> PyResult<BoundaryCondition> {
 /// Opaque wrapper over a Rust `Surface`. Python constructs these via
 /// `Sphere(...)`, `ZCylinder(...)`, etc. — the actual variant is
 /// resolved inside the wrapper at `Scene.add_surface` time.
-#[pyclass(name = "Surface", module = "open_rust_mc._core")]
+#[pyclass(from_py_object, name = "Surface", module = "open_rust_mc._core")]
 #[derive(Clone)]
 struct PySurface {
     inner: Surface,
@@ -199,7 +199,7 @@ struct NuclideSpec {
     thermal_file: Option<String>,
 }
 
-#[pyclass(name = "Material", module = "open_rust_mc._core")]
+#[pyclass(from_py_object, name = "Material", module = "open_rust_mc._core")]
 #[derive(Clone)]
 struct PyMaterial {
     name: String,
@@ -314,7 +314,7 @@ struct PhotonElementSpec {
 /// as the neutron `Material`. Mass density (g/cm³) is used for the
 /// Katz-Penfold CSDA electron-range scaling in the track-integrated
 /// electron deposit.
-#[pyclass(name = "PhotonMaterial", module = "open_rust_mc._core")]
+#[pyclass(from_py_object, name = "PhotonMaterial", module = "open_rust_mc._core")]
 #[derive(Clone)]
 struct PyPhotonMaterial {
     density_g_per_cm3: f64,
@@ -359,7 +359,7 @@ impl PyPhotonMaterial {
 
 // ── Settings ──────────────────────────────────────────────────────────────
 
-#[pyclass(name = "Settings", module = "open_rust_mc._core")]
+#[pyclass(from_py_object, name = "Settings", module = "open_rust_mc._core")]
 #[derive(Clone)]
 struct PySettings {
     #[pyo3(get, set)]
@@ -445,7 +445,7 @@ impl PySettings {
 ///   `<data_dir>/../wmp/`. The intended production-precision mode.
 /// - `HybridTableWmp`: pointwise tables with WMP override in the
 ///   resonance window. Industry-baseline accuracy at lower memory.
-#[pyclass(eq, eq_int, name = "XsMode", module = "open_rust_mc._core")]
+#[pyclass(from_py_object, eq, eq_int, name = "XsMode", module = "open_rust_mc._core")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PyXsMode {
     Table,
@@ -487,7 +487,7 @@ impl PyXsMode {
 /// Future variants (e.g. ROCm, Metal, distributed cluster runners)
 /// will be added as new enum members without breaking the existing
 /// names.
-#[pyclass(eq, eq_int, name = "Runner", module = "open_rust_mc._core")]
+#[pyclass(from_py_object, eq, eq_int, name = "Runner", module = "open_rust_mc._core")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PyRunner {
     Cpu,
@@ -689,8 +689,8 @@ impl PyScene {
 
     /// Read back the per-MT rank overrides as a dict.
     #[getter]
-    fn svd_ranks_per_mt(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let d = pyo3::types::PyDict::new_bound(py);
+    fn svd_ranks_per_mt(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let d = pyo3::types::PyDict::new(py);
         for (&mt, &rank) in &self.svd_ranks_per_mt {
             d.set_item(mt, rank)?;
         }
@@ -1052,8 +1052,8 @@ impl PyEigenvalueResult {
     }
 
     /// Captures by cell as a `{name: count}` dictionary.
-    fn captures_dict(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let d = pyo3::types::PyDict::new_bound(py);
+    fn captures_dict(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let d = pyo3::types::PyDict::new(py);
         for (n, c) in self.cell_names.iter().zip(self.captures_by_cell.iter()) {
             d.set_item(n, *c)?;
         }
@@ -1064,8 +1064,8 @@ impl PyEigenvalueResult {
     /// k_eff, sigma, batch counts, timing, memory, mode metadata. Useful
     /// in notebooks for one-line debug printing or for serialising a run
     /// to JSON.
-    fn stats(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let d = pyo3::types::PyDict::new_bound(py);
+    fn stats(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let d = pyo3::types::PyDict::new(py);
         d.set_item("mode", &self.mode_used)?;
         d.set_item("svd_rank", self.svd_rank)?;
         d.set_item("k_eff", self.k_eff)?;
@@ -1081,7 +1081,7 @@ impl PyEigenvalueResult {
             self.xs_memory_bytes as f64 / (1024.0 * 1024.0),
         )?;
         d.set_item("wmp_covered_nuclides", self.wmp_covered_nuclides)?;
-        let ranks = pyo3::types::PyDict::new_bound(py);
+        let ranks = pyo3::types::PyDict::new(py);
         for (&mt, &r) in &self.svd_ranks_per_mt {
             ranks.set_item(mt, r)?;
         }
@@ -1157,8 +1157,8 @@ impl PyGammaHeatingResult {
     }
 
     /// Deposition fractions as a `{cell_name: fraction}` dictionary.
-    fn fractions_dict(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let d = pyo3::types::PyDict::new_bound(py);
+    fn fractions_dict(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let d = pyo3::types::PyDict::new(py);
         for (n, f) in self.cell_names.iter().zip(self.deposition_fraction.iter()) {
             d.set_item(n, *f)?;
         }
@@ -1327,7 +1327,7 @@ fn run_gamma_heating(
         gpu_auto_refill: false,
     };
     let t_neu = std::time::Instant::now();
-    let (batch_results, k_running) = py.allow_threads(|| {
+    let (batch_results, k_running) = py.detach(|| {
         simulate::run_eigenvalue(&config, &surfaces_rt, &cells_rt, &materials_rt, &xs)
     });
     let neutron_runtime = t_neu.elapsed().as_secs_f64();
@@ -1448,7 +1448,7 @@ fn run_gamma_heating(
     let mut brems_photons_emitted = 0_u64;
     let mut brems_energy_emitted = 0.0_f64;
 
-    py.allow_threads(|| {
+    py.detach(|| {
         for i in 0..n_photon_histories {
             let mut rng = Rng::new(photon_seed_base.wrapping_add(i as u64), 1);
             let ev_idx = (rng.uniform() * photon_bank.len() as f64) as usize;
@@ -2161,7 +2161,7 @@ fn run_eigenvalue(
                     nuclides: tables,
                     thermal,
                 };
-                let (br, k) = py.allow_threads(|| {
+                let (br, k) = py.detach(|| {
                     simulate::run_eigenvalue(&config, &surfaces, &cells_rt, &materials_rt, &xs)
                 });
                 (br, k, xs_mem)
@@ -2172,7 +2172,7 @@ fn run_eigenvalue(
                     nuclides: svd_kernels,
                     thermal,
                 };
-                let (br, k) = py.allow_threads(|| {
+                let (br, k) = py.detach(|| {
                     simulate::run_eigenvalue(&config, &surfaces, &cells_rt, &materials_rt, &xs)
                 });
                 (br, k, xs_mem)
@@ -2188,7 +2188,7 @@ fn run_eigenvalue(
                 // path; pwr_pincell binary still does the rebuild and
                 // reports the realised memory drop. See xs_mode_demo.)
                 let xs_mem = xs.memory_report().current_total();
-                let (br, k) = py.allow_threads(|| {
+                let (br, k) = py.detach(|| {
                     simulate::run_eigenvalue(&config, &surfaces, &cells_rt, &materials_rt, &xs)
                 });
                 (br, k, xs_mem)
@@ -2200,7 +2200,7 @@ fn run_eigenvalue(
                 };
                 let xs = HybridTableWmpXsProvider::new(inner, wmps);
                 let xs_mem = xs.memory_report().current_total();
-                let (br, k) = py.allow_threads(|| {
+                let (br, k) = py.detach(|| {
                     simulate::run_eigenvalue(&config, &surfaces, &cells_rt, &materials_rt, &xs)
                 });
                 (br, k, xs_mem)
@@ -2320,7 +2320,7 @@ fn run_eigenvalue(
 /// CRAM approximation order — Python-visible `CramOrder` enum.
 /// `Order16` is the default for PWR-typical Δt; `Order48` for stiff
 /// activation chains and geologic Δt.
-#[pyclass(eq, eq_int, name = "CramOrder", module = "open_rust_mc._core")]
+#[pyclass(from_py_object, eq, eq_int, name = "CramOrder", module = "open_rust_mc._core")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PyCramOrder {
     Order16,
@@ -2490,7 +2490,7 @@ fn deplete_with_flux_callback(
     n0: Vec<f64>,
     flux_boc: f64,
     dt_seconds: f64,
-    flux_at: PyObject,
+    flux_at: Py<PyAny>,
     order: PyCramOrder,
 ) -> PyResult<Vec<f64>> {
     if n0.len() != chain.chain.len() {
@@ -3024,7 +3024,7 @@ fn run_icsbep_case(
                     let provider = &resolved.provider;
                     let materials = &resolved.materials;
                     let geometry = &loaded.geometry;
-                    let out = py.allow_threads(|| {
+                    let out = py.detach(|| {
                         simulate::run_eigenvalue_with_geometry(
                             &config, geometry, materials, provider,
                         )
@@ -3317,10 +3317,10 @@ fn preload_nuclide_cache_weights(
 ///
 /// Side effects: none. Calling this does not modify cache state.
 #[pyfunction]
-fn cache_stats(py: Python<'_>) -> PyResult<PyObject> {
+fn cache_stats(py: Python<'_>) -> PyResult<Py<PyAny>> {
     use open_rust_mc::transport::nuclide_cache;
     let snap = nuclide_cache::stats().snapshot();
-    let d = pyo3::types::PyDict::new_bound(py);
+    let d = pyo3::types::PyDict::new(py);
     d.set_item("l1_hits", snap.l1_hits)?;
     d.set_item("l1_misses", snap.l1_misses)?;
     d.set_item("l2_hits", snap.l2_hits)?;
@@ -3376,7 +3376,7 @@ fn cache_stats_reset() {
 /// happened, growing entries proves a new payload was admitted.
 #[cfg(feature = "cuda")]
 #[pyfunction]
-fn gpu_debug_metrics(py: Python<'_>) -> PyResult<Option<PyObject>> {
+fn gpu_debug_metrics(py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
     use open_rust_mc::gpu_transport::GpuTransportContext;
     let gpu = match GpuTransportContext::shared() {
         Ok(g) => g,
@@ -3386,7 +3386,7 @@ fn gpu_debug_metrics(py: Python<'_>) -> PyResult<Option<PyObject>> {
     let (nuc_n, nuc_b, nuc_h) = gpu.per_nuclide_cache_stats();
     let budget = gpu.bundle_cache_budget_bytes();
     let arch = gpu.nvrtc_arch().to_string();
-    let d = pyo3::types::PyDict::new_bound(py);
+    let d = pyo3::types::PyDict::new(py);
     d.set_item("gpu_arch", arch)?;
     d.set_item("sab_cache_entries", sab_n)?;
     d.set_item("sab_cache_bytes", sab_b)?;
@@ -3402,7 +3402,7 @@ fn gpu_debug_metrics(py: Python<'_>) -> PyResult<Option<PyObject>> {
 /// callers don't need to feature-gate their imports.
 #[cfg(not(feature = "cuda"))]
 #[pyfunction]
-fn gpu_debug_metrics(_py: Python<'_>) -> PyResult<Option<PyObject>> {
+fn gpu_debug_metrics(_py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
     Ok(None)
 }
 

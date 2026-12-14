@@ -8,8 +8,8 @@ version = "0.1.0"
 description = "Python bindings for the open-rust-mc Monte Carlo neutron transport engine"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-authors = [{ name = "sorcerer86pt", email = "fabio.rodrigues@outsystems.com" }]
-readme = "../../../README.md"
+authors = [{ name = "sorcerer86pt", email = "sorcerer86pt@gmail.com" }]
+readme = "README.md"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
