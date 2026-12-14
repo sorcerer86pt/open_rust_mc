@@ -290,7 +290,12 @@ fn const_xs_kernel(
             }
 
             let mut ev = u32::new(0);
-            for _i in 0..4096u32 {
+            // Runtime trip count (min(max_events, 4096)), not a constant one:
+            // CubeCL 0.11's NVPTX/LLVM backend asks LLVM to fully unroll a
+            // constant-trip loop that indexes a local array, and unrolling
+            // this body 4096 times never finishes compiling.
+            let n_iter = select(max_events < 4096u32, max_events, 4096u32);
+            for _i in 0..n_iter {
                 if local_alive == 1u32 && ev < max_events {
                     ev += 1;
                     // Only a transmission crossing moves the particle into a
