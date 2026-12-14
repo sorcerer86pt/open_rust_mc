@@ -144,9 +144,9 @@ default = []
 # `cuda` enables both the legacy cudarc/.cu backend AND CubeCL's CUDA
 # runtime (so the same #[cube] kernels can compile to CUDA C, not just
 # SPIR-V — this dodges the Vulkan-only private-Array bug cubecl#1336).
-# `cuda-cpp` keeps CubeCL 0.11 on the CUDA C++/NVRTC path: its default
-# LLVM backend hangs compiling the const-XS transport kernel.
-cuda = ["cudarc", "cubecl/cuda", "cubecl/cuda-cpp"]
+# CubeCL 0.11 compiles CUDA kernels through its LLVM backend. Long kernel
+# loops must have runtime trip counts (tracel-ai/cubecl#2514).
+cuda = ["cudarc", "cubecl/cuda"]
 preview = ["rust-mc-sim/preview", "dep:minifb"]
 # In-terminal cross-section viewer for `preview_scene --tui`. Pulls in
 # ratatui (+ its re-exported crossterm). Independent of `preview` — the

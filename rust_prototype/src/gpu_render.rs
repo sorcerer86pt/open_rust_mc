@@ -62,6 +62,10 @@ const M_ROOT_UNIVERSE: usize = 1;
 const M_N_MATERIALS: usize = 2;
 const M_WIDTH: usize = 3;
 const M_HEIGHT: usize = 4;
+/// Ray-march step cap, passed at run time so the march loop's trip count is
+/// not a compile-time constant (see the comment at the loop).
+const M_MAX_STEPS: usize = 5;
+const MAX_MARCH_STEPS: u32 = 4096;
 // i32-blob element offsets
 const M_OFF_SURF_TYPE: usize = 8;
 const M_OFF_SURF_BC: usize = 9;
@@ -250,6 +254,7 @@ pub fn pack_scene(
     meta[M_N_SURFACES] = geom.surfaces.len() as u32;
     meta[M_ROOT_UNIVERSE] = geom.root_universe.0;
     meta[M_N_MATERIALS] = palette.len() as u32;
+    meta[M_MAX_STEPS] = MAX_MARCH_STEPS;
 
     if idata.is_empty() {
         idata.push(0);
@@ -510,7 +515,13 @@ fn raycast(
             let mut trans = f64::new(1.0_f32);
 
             let mut done = false;
-            for _iter in 0..4096u32 {
+            // Runtime trip count from meta (MAX_MARCH_STEPS), not a constant:
+            // CubeCL 0.11's NVPTX/LLVM backend asks LLVM to fully unroll a
+            // constant-trip loop that indexes a local array, and this body
+            // unrolled 4096 times never finishes compiling
+            // (tracel-ai/cubecl#2514).
+            let max_steps = meta[M_MAX_STEPS];
+            for _iter in 0..max_steps {
                 if !done {
                     if t > tmax {
                         done = true;

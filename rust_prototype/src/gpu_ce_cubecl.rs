@@ -1921,7 +1921,12 @@ fn ce_transport_kernel(
         }
 
         let mut ev = u32::new(0);
-        for _i in 0..8192u32 {
+        // Runtime trip count (min(max_events, 8192)), not a constant one:
+        // CubeCL 0.11's NVPTX/LLVM backend asks LLVM to fully unroll a
+        // constant-trip loop that indexes a local array, and unrolling this
+        // body 8192 times never finishes compiling (tracel-ai/cubecl#2514).
+        let n_iter = select(max_events < 8192u32, max_events, 8192u32);
+        for _i in 0..n_iter {
             if alive == 1u32 && ev < max_events {
                 ev += 1;
                 let mut need_refind = false;
