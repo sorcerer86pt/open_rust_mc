@@ -53,9 +53,17 @@ pub struct NuclideCe {
     pub xs: [Vec<f64>; N_RX],
     /// Mass ratio A (for elastic CM kinematics later).
     pub awr: f64,
-    /// ν̄ at a representative energy (constant approx for the first cut;
-    /// the transport kernel will interpolate a real ν̄(E) grid later).
+    /// Constant ν̄, used when the nuclide has no ν̄(E) table
+    /// (`NuclideKernels::nu_bar_const`, `P_NU_BAR_CONST` in transport.cu).
     pub nu_bar: f64,
+    /// Total ν̄(E) table (lin-lin), from `NuclideKernels::nu_bar_table`.
+    /// Empty when absent.
+    pub nu_e: Vec<f64>,
+    pub nu_v: Vec<f64>,
+    /// Delayed ν̄_d(E) table (lin-lin), from
+    /// `NuclideKernels::delayed_nu_bar_table`. Empty when absent.
+    pub dnu_e: Vec<f64>,
+    pub dnu_v: Vec<f64>,
 }
 
 /// Extract per-nuclide CE data from a resolved provider's nuclide
@@ -96,11 +104,25 @@ pub fn extract_ce(
                 recon(&nuc.inelastic, &grid),
                 recon(&nuc.n2n, &grid),
             ];
+            let (nu_e, nu_v) = nuc
+                .nu_bar_table
+                .as_ref()
+                .map(|t| (t.energies.clone(), t.values.clone()))
+                .unwrap_or_default();
+            let (dnu_e, dnu_v) = nuc
+                .delayed_nu_bar_table
+                .as_ref()
+                .map(|t| (t.energies.clone(), t.values.clone()))
+                .unwrap_or_default();
             NuclideCe {
                 grid,
                 xs,
                 awr: nuc.awr,
                 nu_bar: nuc.nu_bar_const,
+                nu_e,
+                nu_v,
+                dnu_e,
+                dnu_v,
             }
         })
         .collect()
@@ -1231,7 +1253,41 @@ const S_FIS_STRIDE_I: usize = 15;
 const S_ANG_STRIDE_F: usize = 16;
 const S_FIS_STRIDE_F: usize = 17;
 const S_NUC_HDR: usize = 18; // NUC_HDR (3) — exposed for kernel indexing
+const S_NU_I: usize = 19; // ν̄ table headers, NU_HDR i32 per nuclide
+const S_NU_CONST_F: usize = 20; // per-nuclide constant ν̄ (f-blob)
 const S_LEN: usize = 24;
+
+/// Per-nuclide ν̄ header in idata: [tot_off, tot_n, del_off, del_n].
+/// Offsets are absolute fdata indices; a table at `off` stores its n
+/// energies at off..off+n and its n values at off+n..off+2n.
+const NU_HDR: usize = 4;
+
+/// Append the ν̄ sub-blob (total and delayed ν̄(E) tables plus the
+/// constant fallback; transport.cu P_NB_*, P_DNB_*, P_NU_BAR_CONST) to
+/// the blobs. Returns `(nu_i_base, nu_const_f)`: the idata index of the
+/// first `NU_HDR` header and the fdata index of the constant-ν̄ array.
+fn pack_nu_into(nuclides: &[NuclideCe], idata: &mut Vec<i32>, fdata: &mut Vec<f64>) -> (usize, usize) {
+    let nu_i_base = idata.len();
+    idata.extend(std::iter::repeat_n(0, nuclides.len() * NU_HDR));
+    for (n, nuc) in nuclides.iter().enumerate() {
+        let h = nu_i_base + n * NU_HDR;
+        if !nuc.nu_e.is_empty() && nuc.nu_e.len() == nuc.nu_v.len() {
+            idata[h] = fdata.len() as i32;
+            idata[h + 1] = nuc.nu_e.len() as i32;
+            fdata.extend_from_slice(&nuc.nu_e);
+            fdata.extend_from_slice(&nuc.nu_v);
+        }
+        if !nuc.dnu_e.is_empty() && nuc.dnu_e.len() == nuc.dnu_v.len() {
+            idata[h + 2] = fdata.len() as i32;
+            idata[h + 3] = nuc.dnu_e.len() as i32;
+            fdata.extend_from_slice(&nuc.dnu_e);
+            fdata.extend_from_slice(&nuc.dnu_v);
+        }
+    }
+    let nu_const_f = fdata.len();
+    fdata.extend(nuclides.iter().map(|n| n.nu_bar));
+    (nu_i_base, nu_const_f)
+}
 
 // Geometry meta offsets (must match pack_geom_into below). These index
 // into the geometry idata/fdata sub-blobs (relative to S_GEOM_I/S_GEOM_F).
@@ -1406,6 +1462,9 @@ pub fn pack_ce_full(
         fdata[f0..f0 + p.fdata.len()].copy_from_slice(&p.fdata);
     }
 
+    let (nu_i_base, nu_const_f) = pack_nu_into(nuclides, &mut idata, &mut fdata);
+    let nu_const_f = nu_const_f as i32;
+
     if idata.is_empty() {
         idata.push(0);
     }
@@ -1413,6 +1472,8 @@ pub fn pack_ce_full(
         fdata.push(0.0);
     }
 
+    header[S_NU_I] = nu_i_base as i32;
+    header[S_NU_CONST_F] = nu_const_f;
     header[S_ROOT_UNIV] = geom.root_universe.0 as i32;
     header[S_N_MATERIALS] = materials.len() as i32;
     header[S_GEOM_I] = geom_i_base as i32;
@@ -1806,8 +1867,9 @@ fn ce_transport_kernel(
     max_events: u32,
     // outputs (atomics, len 4): [fis_count, coll, leak, cap]
     counters: &mut [Atomic<u32>],
-    // fission energy bank (N*4 cap) + cursor in counters[0]
-    fis_e: &mut [f64],
+    // fission site bank, 4 f64 per site [x, y, z, E], fis_cap sites;
+    // cursor in counters[0]
+    fis_bank: &mut [f64],
     fis_cap: u32,
 ) {
     let tid = ABSOLUTE_POS;
@@ -1832,6 +1894,8 @@ fn ce_transport_kernel(
         let fis_si = u32::cast_from(header[S_FIS_STRIDE_I]);
         let fis_sf = u32::cast_from(header[S_FIS_STRIDE_F]);
         let nuc_hdr = u32::cast_from(header[S_NUC_HDR]);
+        let nu_i = u32::cast_from(header[S_NU_I]);
+        let nu_cf = u32::cast_from(header[S_NU_CONST_F]);
 
         // geometry meta (relative to geom_i / geom_f).
         let surf_type_off = geom_i + u32::cast_from(idata[(geom_i + G_SURF_TYPE as u32) as usize]);
@@ -2165,20 +2229,43 @@ fn ce_transport_kernel(
                                             hit_ni, a, cell_kt, e, lrng.as_mut_slice(), ddir.as_mut_slice());
                                     } else {
                                         if xi_rxn < s_el + s_inel + s_n2n + s_fis {
-                                            // fission: bank ν̄ neutrons at χ energies.
-                                            let nu = fdata[(awr_f + hit_ni) as usize]; // placeholder
-                                            let _ = nu;
-                                            let nu_bar = ce_nu(idata, fdata, ce_i, ce_f, nuc_hdr, hit_ni);
-                                            let xi = ce_uniform_f(lrng.as_mut_slice());
-                                            let nfis_f = nu_bar + xi;
-                                            let nfis = u32::cast_from(nfis_f);
+                                            // fission: bank ν(E) sites. Port of the fission
+                                            // block in transport.cu: ns = floor(ν), +1 with
+                                            // probability ν - ns; each site's energy comes from
+                                            // the delayed spectrum with probability β = ν_d/ν,
+                                            // else from the prompt χ.
+                                            let nu_tot = ce_nu_total(idata, fdata, nu_i, nu_cf, hit_ni, e);
+                                            let nu_d = ce_nu_delayed(idata, fdata, nu_i, hit_ni, e);
+                                            let beta_raw = select(nu_tot > 0.0f64, nu_d / select(nu_tot > 0.0f64, nu_tot, 1.0f64), 0.0f64);
+                                            let beta = select(beta_raw > 1.0f64, 1.0f64, beta_raw);
+                                            let mut nfis = u32::cast_from(nu_tot);
+                                            let frac = nu_tot - f64::cast_from(nfis);
+                                            if ce_uniform_f(lrng.as_mut_slice()) < frac {
+                                                nfis += 1u32;
+                                            }
                                             for s in 0..nfis {
-                                                let slot = counters[0].fetch_add(1u32);
-                                                if slot < fis_cap {
-                                                    fis_e[slot as usize] = fis_sample_energy_base(
+                                                let mut e_out = f64::new(0.0_f32);
+                                                let mut delayed = false;
+                                                if beta > 0.0f64 {
+                                                    if ce_uniform_f(lrng.as_mut_slice()) < beta {
+                                                        delayed = true;
+                                                    }
+                                                }
+                                                if delayed {
+                                                    e_out = ce_sample_delayed_energy(lrng.as_mut_slice());
+                                                } else {
+                                                    e_out = fis_sample_energy_base(
                                                         idata, fdata,
                                                         fis_i + hit_ni * fis_si, fis_f + hit_ni * fis_sf,
                                                         e, lrng.as_mut_slice());
+                                                }
+                                                let slot = counters[0].fetch_add(1u32);
+                                                if slot < fis_cap {
+                                                    let b = (slot * 4u32) as usize;
+                                                    fis_bank[b] = px;
+                                                    fis_bank[b + 1] = py;
+                                                    fis_bank[b + 2] = pz;
+                                                    fis_bank[b + 3] = e_out;
                                                 }
                                                 let _ = s;
                                             }
@@ -2229,15 +2316,187 @@ fn ce_transport_kernel(
     }
 }
 
-/// ν̄ for a nuclide. First cut: a constant carried in the awr slot's
-/// sibling — here we approximate with 2.5 for fissile nuclides (those
-/// with nonzero fission σ at 1 MeV). A real ν̄(E) grid is a follow-up;
-/// for the k A/B this constant matches what the CPU const-ν path uses.
+/// Lin-lin ν̄ table lookup over `fdata[off..off+n]` (energies) and
+/// `fdata[off+n..off+2n]` (values). Port of `nu_bar_lookup` in
+/// `gpu/cuda/transport.cu`: 0 for an empty table, clamped at both ends.
 #[cube]
-fn ce_nu(idata: &[i32], fdata: &[f64], ce_i: u32, ce_f: u32, nuc_hdr: u32, ni: u32) -> f64 {
-    // Probe fission σ at ~1 MeV; if > 0 the nuclide is fissile.
-    let s_fis = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_FISSION as u32, 1.0e6f64);
-    select(s_fis > 0.0f64, 2.5f64, 0.0f64)
+fn nu_table_lookup(fdata: &[f64], off: u32, n: u32, e: f64) -> f64 {
+    let mut out = f64::new(0.0_f32);
+    if n > 0u32 {
+        let e0 = fdata[off as usize];
+        let elast = fdata[(off + n - 1u32) as usize];
+        if e <= e0 {
+            out = fdata[(off + n) as usize];
+        } else {
+            if e >= elast {
+                out = fdata[(off + 2u32 * n - 1u32) as usize];
+            } else {
+                // e0 < e < elast, so n >= 2 here.
+                let mut lo = u32::new(0);
+                let mut hi = n - 1u32;
+                for _i in 0..32u32 {
+                    if hi - lo > 1u32 {
+                        let mid = (lo + hi) / 2u32;
+                        if fdata[(off + mid) as usize] <= e {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                }
+                let e_lo = fdata[(off + lo) as usize];
+                let e_hi = fdata[(off + hi) as usize];
+                let v_lo = fdata[(off + n + lo) as usize];
+                let v_hi = fdata[(off + n + hi) as usize];
+                let f = (e - e_lo) / (e_hi - e_lo);
+                out = v_lo + f * (v_hi - v_lo);
+            }
+        }
+    }
+    out
+}
+
+/// Total ν̄(E) for nuclide `ni`: the ENDF table when present, otherwise
+/// the nuclide's constant ν̄ (the `P_NU_BAR_CONST` fallback in the .cu).
+#[cube]
+fn ce_nu_total(idata: &[i32], fdata: &[f64], nu_i: u32, nu_cf: u32, ni: u32, e: f64) -> f64 {
+    let h = nu_i + ni * 4u32;
+    let off = u32::cast_from(idata[h as usize]);
+    let n = u32::cast_from(idata[(h + 1u32) as usize]);
+    let tab = nu_table_lookup(fdata, off, n, e);
+    select(n > 0u32, tab, fdata[(nu_cf + ni) as usize])
+}
+
+/// Delayed ν̄_d(E) for nuclide `ni`; 0 when the nuclide has no table.
+#[cube]
+fn ce_nu_delayed(idata: &[i32], fdata: &[f64], nu_i: u32, ni: u32, e: f64) -> f64 {
+    let h = nu_i + ni * 4u32;
+    let off = u32::cast_from(idata[(h + 2u32) as usize]);
+    let n = u32::cast_from(idata[(h + 3u32) as usize]);
+    nu_table_lookup(fdata, off, n, e)
+}
+
+/// Lumped delayed-neutron spectrum (a = 0.4 MeV, b = 2.249 /MeV).
+/// Port of `sample_delayed_energy` in `gpu/cuda/transport.cu`, with the
+/// same 100-try cap and 1e-5 eV fallback.
+#[cube]
+fn ce_sample_delayed_energy(rng: &mut [u64]) -> f64 {
+    let a = 4.0e5f64;
+    let b = 2.249e-6f64;
+    let term = 0.25f64 * a * a * b;
+    let mut out = f64::new(1e-5_f32);
+    let mut done = false;
+    for _t in 0..100u32 {
+        if !done {
+            let u1 = ce_uniform_f(rng);
+            let xi1 = select(u1 > 1e-30f64, u1, 1e-30f64);
+            let e_prime = -a * xi1.ln();
+            let xi2 = ce_uniform_f(rng);
+            let e = e_prime + term + (2.0f64 * xi2 - 1.0f64) * (a * a * b * e_prime).sqrt() * 0.5f64;
+            if e > 0.0f64 {
+                out = e;
+                done = true;
+            }
+        }
+    }
+    out
+}
+
+/// Test probe: evaluate `ce_nu_total` / `ce_nu_delayed` at (nuclide, E).
+#[cube(launch)]
+#[allow(clippy::too_many_arguments)]
+fn ce_nu_probe_kernel(
+    idata: &[i32],
+    fdata: &[f64],
+    nu_i: u32,
+    nu_cf: u32,
+    ni: &[u32],
+    e: &[f64],
+    tot: &mut [f64],
+    del: &mut [f64],
+) {
+    let tid = ABSOLUTE_POS;
+    if tid < tot.len() {
+        tot[tid] = ce_nu_total(idata, fdata, nu_i, nu_cf, ni[tid], e[tid]);
+        del[tid] = ce_nu_delayed(idata, fdata, nu_i, ni[tid], e[tid]);
+    }
+}
+
+/// Evaluate the device ν̄(E) and ν̄_d(E) lookups for `(ni[k], e[k])`
+/// pairs, packing only the ν̄ sub-blob of `nuclides`. Test hook for the
+/// A/B against `NuBarTable::lookup`. Returns `(total, delayed)`.
+pub fn nu_lookup_gpu(device: &cubecl::Device, nuclides: &[NuclideCe], ni: &[u32], e: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    assert_eq!(ni.len(), e.len());
+    let mut idata = Vec::new();
+    let mut fdata = Vec::new();
+    let (nu_i, nu_cf) = pack_nu_into(nuclides, &mut idata, &mut fdata);
+    if idata.is_empty() {
+        idata.push(0);
+    }
+    let client = device.client();
+    let n = e.len();
+    let idata_h = client.create_from_slice(i32::as_bytes(&idata));
+    let fdata_h = client.create_from_slice(f64::as_bytes(&fdata));
+    let ni_h = client.create_from_slice(u32::as_bytes(ni));
+    let e_h = client.create_from_slice(f64::as_bytes(e));
+    let tot_h = client.empty(n * core::mem::size_of::<f64>());
+    let del_h = client.empty(n * core::mem::size_of::<f64>());
+    let threads = 64u32;
+    let blocks = n.div_ceil(threads as usize) as u32;
+    unsafe {
+        ce_nu_probe_kernel::launch(
+            &client,
+            CubeCount::Static(blocks, 1, 1),
+            CubeDim::new_1d(threads),
+            BufferArg::from_raw_parts(idata_h, idata.len()),
+            BufferArg::from_raw_parts(fdata_h, fdata.len()),
+            nu_i as u32,
+            nu_cf as u32,
+            BufferArg::from_raw_parts(ni_h, n),
+            BufferArg::from_raw_parts(e_h, n),
+            BufferArg::from_raw_parts(tot_h.clone(), n),
+            BufferArg::from_raw_parts(del_h.clone(), n),
+        );
+    }
+    let tot = f64::from_bytes(&client.read_one(tot_h).expect("nu tot")).to_vec();
+    let del = f64::from_bytes(&client.read_one(del_h).expect("nu del")).to_vec();
+    (tot, del)
+}
+
+/// Test probe: one delayed-spectrum sample per thread.
+#[cube(launch)]
+fn ce_delayed_probe_kernel(rng: &mut [u64], out: &mut [f64]) {
+    let tid = ABSOLUTE_POS;
+    if tid < out.len() {
+        let mut lrng = Array::<u64>::new(2usize);
+        lrng[0] = rng[tid * 2];
+        lrng[1] = rng[tid * 2 + 1];
+        out[tid] = ce_sample_delayed_energy(lrng.as_mut_slice());
+        rng[tid * 2] = lrng[0];
+        rng[tid * 2 + 1] = lrng[1];
+    }
+}
+
+/// Draw one delayed-neutron energy per seed on the GPU. Test hook for
+/// the A/B against `physics::collision::sample_delayed_energy`.
+pub fn sample_delayed_gpu(device: &cubecl::Device, seeds: &[(u64, u64)]) -> Vec<f64> {
+    let client = device.client();
+    let n = seeds.len();
+    let rng_flat: Vec<u64> = seeds.iter().flat_map(|s| [s.0, s.1 | 1]).collect();
+    let rng_h = client.create_from_slice(u64::as_bytes(&rng_flat));
+    let out_h = client.empty(n * core::mem::size_of::<f64>());
+    let threads = 64u32;
+    let blocks = n.div_ceil(threads as usize) as u32;
+    unsafe {
+        ce_delayed_probe_kernel::launch(
+            &client,
+            CubeCount::Static(blocks, 1, 1),
+            CubeDim::new_1d(threads),
+            BufferArg::from_raw_parts(rng_h, n * 2),
+            BufferArg::from_raw_parts(out_h.clone(), n),
+        );
+    }
+    f64::from_bytes(&client.read_one(out_h).expect("delayed readback")).to_vec()
 }
 
 /// Result of one CE generation.
@@ -2247,7 +2506,10 @@ pub struct CeGen {
     pub n_collisions: u64,
     pub n_leak: u64,
     pub n_capture: u64,
+    /// Energies of the banked sites (same order as `fission_sites`).
     pub fission_energies: Vec<f64>,
+    /// Banked fission sites `(x, y, z, E)`, truncated to `fis_cap`.
+    pub fission_sites: Vec<(f64, f64, f64, f64)>,
 }
 
 /// Run one CE transport generation on the given runtime. Sources are
@@ -2290,7 +2552,7 @@ pub fn ce_generation(
     let rng_h = client.create_from_slice(u64::as_bytes(&rflat));
     let kt_h = client.create_from_slice(f64::as_bytes(mat_kt));
     let ctr_h = client.create_from_slice(u32::as_bytes(&[0u32; 4]));
-    let fis_h = client.empty(fis_cap.max(1) * core::mem::size_of::<f64>());
+    let fis_h = client.empty(fis_cap.max(1) * 4 * core::mem::size_of::<f64>());
 
     let threads = 64u32;
     let blocks = n.div_ceil(threads as usize) as u32;
@@ -2311,18 +2573,23 @@ pub fn ce_generation(
             n as u32,
             max_events,
             BufferArg::from_raw_parts(ctr_h.clone(), 4),
-            BufferArg::from_raw_parts(fis_h.clone(), fis_cap.max(1)),
+            BufferArg::from_raw_parts(fis_h.clone(), fis_cap.max(1) * 4),
             fis_cap as u32,
         );
     }
     let ctr = u32::from_bytes(&client.read_one(ctr_h).expect("ctr")).to_vec();
     let n_fis = (ctr[0] as usize).min(fis_cap);
-    let fe = f64::from_bytes(&client.read_one(fis_h).expect("fis")).to_vec();
+    let fb = f64::from_bytes(&client.read_one(fis_h).expect("fis")).to_vec();
+    let fission_sites: Vec<(f64, f64, f64, f64)> = fb[..n_fis * 4]
+        .chunks_exact(4)
+        .map(|s| (s[0], s[1], s[2], s[3]))
+        .collect();
     CeGen {
         n_fissions: ctr[0] as u64,
         n_collisions: ctr[1] as u64,
         n_leak: ctr[2] as u64,
         n_capture: ctr[3] as u64,
-        fission_energies: fe[..n_fis].to_vec(),
+        fission_energies: fission_sites.iter().map(|s| s.3).collect(),
+        fission_sites,
     }
 }
