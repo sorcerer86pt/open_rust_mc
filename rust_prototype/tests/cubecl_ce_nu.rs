@@ -61,7 +61,9 @@ fn cubecl_ce_nu_lookup_matches_host() {
     let lib = NuclideLibrary::from_data_dir(&dd);
 
     // Log-spaced sweep over the full transport range.
-    let sweep: Vec<f64> = (0..=240).map(|i| 1e-5 * 10f64.powf(i as f64 * 12.3 / 240.0)).collect();
+    let sweep: Vec<f64> = (0..=240)
+        .map(|i| 1e-5 * 10f64.powf(i as f64 * 12.3 / 240.0))
+        .collect();
 
     let mut checked_tot = 0usize;
     let mut checked_del = 0usize;
@@ -139,7 +141,9 @@ fn cubecl_ce_nu_lookup_matches_host() {
         );
     }
 
-    eprintln!("ν̄ A/B: {checked_tot} total and {checked_del} delayed nonzero probes, worst rel Δ = {worst:.3e}");
+    eprintln!(
+        "ν̄ A/B: {checked_tot} total and {checked_del} delayed nonzero probes, worst rel Δ = {worst:.3e}"
+    );
     assert!(checked_tot > 100, "too few ν̄ comparisons");
     assert!(checked_del > 100, "too few ν̄_d comparisons");
 }
@@ -157,12 +161,24 @@ fn cubecl_ce_delayed_spectrum_matches_cpu() {
         .map(|i| (0x9E37_79B9_7F4A_7C15u64.wrapping_mul(i as u64 + 1), 0xD1B5))
         .collect();
     let gpu = ce::sample_delayed_gpu(&device, &seeds);
-    assert!(gpu.iter().all(|e| *e > 0.0 && e.is_finite()), "non-positive delayed energy");
+    assert!(
+        gpu.iter().all(|e| *e > 0.0 && e.is_finite()),
+        "non-positive delayed energy"
+    );
 
     let (cm, cv) = mean_var(&cpu);
     let (gm, gv) = mean_var(&gpu);
     let se = ((cv + gv) / n as f64).sqrt();
-    eprintln!("delayed χ: mean CPU={cm:.5e} GPU={gm:.5e} (Δ/σ = {:.2}); var CPU={cv:.4e} GPU={gv:.4e}", (cm - gm) / se);
-    assert!((cm - gm).abs() < 5.0 * se, "delayed mean CPU={cm:.5e} GPU={gm:.5e}, σ={se:.3e}");
-    assert!((cv - gv).abs() / cv < 0.02, "delayed variance CPU={cv:.4e} GPU={gv:.4e}");
+    eprintln!(
+        "delayed χ: mean CPU={cm:.5e} GPU={gm:.5e} (Δ/σ = {:.2}); var CPU={cv:.4e} GPU={gv:.4e}",
+        (cm - gm) / se
+    );
+    assert!(
+        (cm - gm).abs() < 5.0 * se,
+        "delayed mean CPU={cm:.5e} GPU={gm:.5e}, σ={se:.3e}"
+    );
+    assert!(
+        (cv - gv).abs() / cv < 0.02,
+        "delayed variance CPU={cv:.4e} GPU={gv:.4e}"
+    );
 }

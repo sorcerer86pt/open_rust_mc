@@ -268,13 +268,37 @@ fn const_xs_kernel(
             let mut ts = Array::<f64>::new(3usize);
 
             let mut depth = find_cell(
-                idata, fdata, surf_params_off, surf_type_off, region_op_off, region_arg_off,
-                cell_region_off_a, cell_region_len_a, cell_fill_type_a, cell_fill_data_a,
-                univ_cells_off_base, univ_cells_len_a, univ_cell_indices_a,
-                lat_shape_off, lat_universes_off_a, lat_universes_a, lat_origin_off, lat_pitch_off,
-                root_universe, px, py, pz,
-                st_cell.as_mut_slice(), st_offx.as_mut_slice(), st_offy.as_mut_slice(), st_offz.as_mut_slice(),
-                st_has_lat.as_mut_slice(), st_lat_id.as_mut_slice(), st_lat_ix.as_mut_slice(), st_lat_iy.as_mut_slice(), st_lat_iz.as_mut_slice(),
+                idata,
+                fdata,
+                surf_params_off,
+                surf_type_off,
+                region_op_off,
+                region_arg_off,
+                cell_region_off_a,
+                cell_region_len_a,
+                cell_fill_type_a,
+                cell_fill_data_a,
+                univ_cells_off_base,
+                univ_cells_len_a,
+                univ_cell_indices_a,
+                lat_shape_off,
+                lat_universes_off_a,
+                lat_universes_a,
+                lat_origin_off,
+                lat_pitch_off,
+                root_universe,
+                px,
+                py,
+                pz,
+                st_cell.as_mut_slice(),
+                st_offx.as_mut_slice(),
+                st_offy.as_mut_slice(),
+                st_offz.as_mut_slice(),
+                st_has_lat.as_mut_slice(),
+                st_lat_id.as_mut_slice(),
+                st_lat_ix.as_mut_slice(),
+                st_lat_iy.as_mut_slice(),
+                st_lat_iz.as_mut_slice(),
             );
 
             let mut lc_coll = u32::new(0);
@@ -313,11 +337,34 @@ fn const_xs_kernel(
 
                     if mat < 0i32 {
                         trace_step(
-                            idata, fdata, surf_params_off, surf_type_off, surf_bc_off,
-                            region_op_off, region_arg_off, cell_region_off_a, cell_region_len_a,
-                            lat_origin_off, lat_pitch_off, px, py, pz, ddir[0], ddir[1], ddir[2],
-                            depth, st_cell.as_mut_slice(), st_offx.as_mut_slice(), st_offy.as_mut_slice(), st_offz.as_mut_slice(), st_has_lat.as_mut_slice(),
-                            st_lat_id.as_mut_slice(), st_lat_ix.as_mut_slice(), st_lat_iy.as_mut_slice(), st_lat_iz.as_mut_slice(), ts.as_mut_slice(),
+                            idata,
+                            fdata,
+                            surf_params_off,
+                            surf_type_off,
+                            surf_bc_off,
+                            region_op_off,
+                            region_arg_off,
+                            cell_region_off_a,
+                            cell_region_len_a,
+                            lat_origin_off,
+                            lat_pitch_off,
+                            px,
+                            py,
+                            pz,
+                            ddir[0],
+                            ddir[1],
+                            ddir[2],
+                            depth,
+                            st_cell.as_mut_slice(),
+                            st_offx.as_mut_slice(),
+                            st_offy.as_mut_slice(),
+                            st_offz.as_mut_slice(),
+                            st_has_lat.as_mut_slice(),
+                            st_lat_id.as_mut_slice(),
+                            st_lat_ix.as_mut_slice(),
+                            st_lat_iy.as_mut_slice(),
+                            st_lat_iz.as_mut_slice(),
+                            ts.as_mut_slice(),
                         );
                         let dist = ts[0];
                         let surf_idx = i32::cast_from(ts[1]);
@@ -328,9 +375,18 @@ fn const_xs_kernel(
                         } else {
                             lc_surf += 1;
                             cross_or_die(
-                                idata, fdata, surf_params_off, surf_type_off,
-                                bc, surf_idx, dist,
-                                &mut px, &mut py, &mut pz, ddir.as_mut_slice(), &mut local_alive,
+                                idata,
+                                fdata,
+                                surf_params_off,
+                                surf_type_off,
+                                bc,
+                                surf_idx,
+                                dist,
+                                &mut px,
+                                &mut py,
+                                &mut pz,
+                                ddir.as_mut_slice(),
+                                &mut local_alive,
                             );
                             if bc == BC_VACUUM {
                                 lc_leak += 1;
@@ -357,11 +413,34 @@ fn const_xs_kernel(
                         } else {
                             let d_collide = -(pcg_uniform(lrng.as_mut_slice()).ln()) / sigma_t;
                             trace_step(
-                                idata, fdata, surf_params_off, surf_type_off, surf_bc_off,
-                                region_op_off, region_arg_off, cell_region_off_a, cell_region_len_a,
-                                lat_origin_off, lat_pitch_off, px, py, pz, ddir[0], ddir[1], ddir[2],
-                                depth, st_cell.as_mut_slice(), st_offx.as_mut_slice(), st_offy.as_mut_slice(), st_offz.as_mut_slice(), st_has_lat.as_mut_slice(),
-                                st_lat_id.as_mut_slice(), st_lat_ix.as_mut_slice(), st_lat_iy.as_mut_slice(), st_lat_iz.as_mut_slice(), ts.as_mut_slice(),
+                                idata,
+                                fdata,
+                                surf_params_off,
+                                surf_type_off,
+                                surf_bc_off,
+                                region_op_off,
+                                region_arg_off,
+                                cell_region_off_a,
+                                cell_region_len_a,
+                                lat_origin_off,
+                                lat_pitch_off,
+                                px,
+                                py,
+                                pz,
+                                ddir[0],
+                                ddir[1],
+                                ddir[2],
+                                depth,
+                                st_cell.as_mut_slice(),
+                                st_offx.as_mut_slice(),
+                                st_offy.as_mut_slice(),
+                                st_offz.as_mut_slice(),
+                                st_has_lat.as_mut_slice(),
+                                st_lat_id.as_mut_slice(),
+                                st_lat_ix.as_mut_slice(),
+                                st_lat_iy.as_mut_slice(),
+                                st_lat_iz.as_mut_slice(),
+                                ts.as_mut_slice(),
                             );
                             let dist = ts[0];
                             let surf_idx = i32::cast_from(ts[1]);
@@ -372,9 +451,9 @@ fn const_xs_kernel(
                                 lc_leak += 1;
                             } else {
                                 if d_collide < dist {
-                                    px = px + ddir[0] * d_collide;
-                                    py = py + ddir[1] * d_collide;
-                                    pz = pz + ddir[2] * d_collide;
+                                    px += ddir[0] * d_collide;
+                                    py += ddir[1] * d_collide;
+                                    pz += ddir[2] * d_collide;
                                     lc_coll += 1;
                                     let xi_react = pcg_uniform(lrng.as_mut_slice()) * sigma_t;
                                     if xi_react < sigma_a {
@@ -403,7 +482,7 @@ fn const_xs_kernel(
                                         local_alive = u32::new(0);
                                     } else {
                                         let mu = 2.0 * pcg_uniform(lrng.as_mut_slice()) - 1.0;
-                                        let phi = 2.0f64 * 3.141592653589793f64 * pcg_uniform(lrng.as_mut_slice());
+                                        let phi = 2.0f64 * PI_XS * pcg_uniform(lrng.as_mut_slice());
                                         let sq = (1.0f64 - mu * mu).sqrt();
                                         ddir[0] = sq * phi.cos();
                                         ddir[1] = sq * phi.sin();
@@ -412,9 +491,18 @@ fn const_xs_kernel(
                                 } else {
                                     lc_surf += 1;
                                     cross_or_die(
-                                        idata, fdata, surf_params_off, surf_type_off,
-                                        bc, surf_idx, dist,
-                                        &mut px, &mut py, &mut pz, ddir.as_mut_slice(), &mut local_alive,
+                                        idata,
+                                        fdata,
+                                        surf_params_off,
+                                        surf_type_off,
+                                        bc,
+                                        surf_idx,
+                                        dist,
+                                        &mut px,
+                                        &mut py,
+                                        &mut pz,
+                                        ddir.as_mut_slice(),
+                                        &mut local_alive,
                                     );
                                     if bc == BC_VACUUM {
                                         lc_leak += 1;
@@ -429,13 +517,37 @@ fn const_xs_kernel(
 
                     if local_alive == 1u32 && need_refind {
                         depth = find_cell(
-                            idata, fdata, surf_params_off, surf_type_off, region_op_off, region_arg_off,
-                            cell_region_off_a, cell_region_len_a, cell_fill_type_a, cell_fill_data_a,
-                            univ_cells_off_base, univ_cells_len_a, univ_cell_indices_a,
-                            lat_shape_off, lat_universes_off_a, lat_universes_a, lat_origin_off, lat_pitch_off,
-                            root_universe, px, py, pz,
-                            st_cell.as_mut_slice(), st_offx.as_mut_slice(), st_offy.as_mut_slice(), st_offz.as_mut_slice(),
-                            st_has_lat.as_mut_slice(), st_lat_id.as_mut_slice(), st_lat_ix.as_mut_slice(), st_lat_iy.as_mut_slice(), st_lat_iz.as_mut_slice(),
+                            idata,
+                            fdata,
+                            surf_params_off,
+                            surf_type_off,
+                            region_op_off,
+                            region_arg_off,
+                            cell_region_off_a,
+                            cell_region_len_a,
+                            cell_fill_type_a,
+                            cell_fill_data_a,
+                            univ_cells_off_base,
+                            univ_cells_len_a,
+                            univ_cell_indices_a,
+                            lat_shape_off,
+                            lat_universes_off_a,
+                            lat_universes_a,
+                            lat_origin_off,
+                            lat_pitch_off,
+                            root_universe,
+                            px,
+                            py,
+                            pz,
+                            st_cell.as_mut_slice(),
+                            st_offx.as_mut_slice(),
+                            st_offy.as_mut_slice(),
+                            st_offz.as_mut_slice(),
+                            st_has_lat.as_mut_slice(),
+                            st_lat_id.as_mut_slice(),
+                            st_lat_ix.as_mut_slice(),
+                            st_lat_iy.as_mut_slice(),
+                            st_lat_iz.as_mut_slice(),
                         );
                         if depth == 0u32 {
                             local_alive = u32::new(0);
@@ -722,9 +834,7 @@ mod tests {
 
         let device = cubecl::Device::Cuda(cubecl::cuda::CudaDevice::default());
         let result = std::panic::catch_unwind(|| {
-            const_xs_transport(
-                &device, &packed, &pos, &dir, &seeds, 1000, n * 4,
-            )
+            const_xs_transport(&device, &packed, &pos, &dir, &seeds, 1000, n * 4)
         });
         let batch = match result {
             Ok(Ok(b)) => b,

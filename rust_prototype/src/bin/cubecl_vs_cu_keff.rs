@@ -154,7 +154,13 @@ mod cuda_main {
         let device = cubecl::Device::Cuda(cubecl::cuda::CudaDevice::default());
         let t = Instant::now();
         let ccb = cc::const_xs_transport(
-            &device, &packed, &positions, &directions, &seeds, max_events as u32, fis_capacity,
+            &device,
+            &packed,
+            &positions,
+            &directions,
+            &seeds,
+            max_events as u32,
+            fis_capacity,
         )
         .expect("cubecl transport");
         let cc_ms = t.elapsed().as_secs_f64() * 1000.0;

@@ -120,9 +120,7 @@ fn cubecl_ce_total_xs_matches_cpu() {
         }
         let packed = ce::pack_ce(&ce_nucs);
 
-        let gpu = std::panic::catch_unwind(|| {
-            ce::total_micro_xs(&device, &packed, &energies)
-        });
+        let gpu = std::panic::catch_unwind(|| ce::total_micro_xs(&device, &packed, &energies));
         let gpu = match gpu {
             Ok(v) => v,
             Err(_) => {

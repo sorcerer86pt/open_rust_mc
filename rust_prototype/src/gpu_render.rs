@@ -386,13 +386,7 @@ fn surf_normal(
 // ── Kernel ──────────────────────────────────────────────────────────
 
 #[cube(launch_unchecked)]
-fn raycast(
-    meta: &[u32],
-    idata: &[i32],
-    fdata: &[f64],
-    cam: &[f64],
-    out: &mut [u32],
-) {
+fn raycast(meta: &[u32], idata: &[i32], fdata: &[f64], cam: &[f64], out: &mut [u32]) {
     let width = meta[M_WIDTH];
     let height = meta[M_HEIGHT];
     let pid = ABSOLUTE_POS; // usize
@@ -708,9 +702,9 @@ fn raycast(
                                 let mut cof_y = f64::new(0.0_f32);
                                 let mut cof_z = f64::new(0.0_f32);
                                 for i in 0..depth {
-                                    cof_x = cof_x + st_offx[i as usize];
-                                    cof_y = cof_y + st_offy[i as usize];
-                                    cof_z = cof_z + st_offz[i as usize];
+                                    cof_x += st_offx[i as usize];
+                                    cof_y += st_offy[i as usize];
+                                    cof_z += st_offz[i as usize];
                                 }
                                 let hx = wx - cof_x;
                                 let hy = wy - cof_y;
@@ -769,7 +763,17 @@ fn raycast(
                                 let mut ny = -rdy;
                                 let mut nz = -rdz;
                                 if best >= 0i32 {
-                                    surf_normal(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(best), hx, hy, hz, normal.as_mut_slice());
+                                    surf_normal(
+                                        idata,
+                                        fdata,
+                                        surf_params_off,
+                                        surf_type_off,
+                                        u32::cast_from(best),
+                                        hx,
+                                        hy,
+                                        hz,
+                                        normal.as_mut_slice(),
+                                    );
                                     nx = normal[0];
                                     ny = normal[1];
                                     nz = normal[2];
@@ -806,9 +810,9 @@ fn raycast(
                                 // Composite the (fully opaque) hit under whatever
                                 // translucent fluid the ray already passed through,
                                 // then terminate this ray.
-                                acc_r = acc_r + trans * rr * lit;
-                                acc_g = acc_g + trans * gg * lit;
-                                acc_b = acc_b + trans * bb * lit;
+                                acc_r += trans * rr * lit;
+                                acc_g += trans * gg * lit;
+                                acc_b += trans * bb * lit;
                                 trans = 0.0f64;
                                 done = true;
                             } else {
@@ -821,9 +825,9 @@ fn raycast(
                                 let mut fly = wy;
                                 let mut flz = wz;
                                 for d in 0..depth {
-                                    flx = flx - st_offx[d as usize];
-                                    fly = fly - st_offy[d as usize];
-                                    flz = flz - st_offz[d as usize];
+                                    flx -= st_offx[d as usize];
+                                    fly -= st_offy[d as usize];
+                                    flz -= st_offz[d as usize];
                                     let cci = st_cell[d as usize];
                                     let r_off =
                                         idata[(cell_region_off_a + u32::cast_from(cci)) as usize];
@@ -887,9 +891,9 @@ fn raycast(
                                             best_dist = gd;
                                         }
                                     }
-                                    plx = plx - st_offx[d as usize];
-                                    ply = ply - st_offy[d as usize];
-                                    plz = plz - st_offz[d as usize];
+                                    plx -= st_offx[d as usize];
+                                    ply -= st_offy[d as usize];
+                                    plz -= st_offz[d as usize];
                                 }
 
                                 if best_dist >= 1e29f64 {
@@ -1067,7 +1071,12 @@ pub fn render_rgb(
 /// Convenience: render on the default WGPU device (Vulkan / Metal /
 /// DX12 / WebGPU — whatever the platform offers). Always available
 /// since the `wgpu` runtime is a hard dependency.
-pub fn render_rgb_wgpu(packed: &PackedScene, cam: &CameraParams, width: u32, height: u32) -> Vec<u32> {
+pub fn render_rgb_wgpu(
+    packed: &PackedScene,
+    cam: &CameraParams,
+    width: u32,
+    height: u32,
+) -> Vec<u32> {
     let device = cubecl::Device::Wgpu(cubecl::wgpu::WgpuDevice::default());
     render_rgb(&device, packed, cam, width, height)
 }
