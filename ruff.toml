@@ -6,8 +6,13 @@ line-length = 120
 target-version = "py312"
 
 [lint]
-# Lints that catch real bugs stay on by default. The extend-ignore list
-# only silences lints that are noise on numerical scripts.
+# Pin the rule set to ruff's classic defaults (pycodestyle errors +
+# pyflakes). Newer ruff releases enable many more rule families by
+# default, which made CI fail on unchanged scripts whenever a new ruff
+# came out. CI also pins the ruff version (.github/workflows/ci.yml).
+select = ["E4", "E7", "E9", "F"]
+# Lints that catch real bugs stay on. The extend-ignore list only
+# silences lints that are noise on numerical scripts.
 extend-ignore = [
     # Local variables assigned but unused: intermediate calculations
     # kept for debugging / comparison reruns.

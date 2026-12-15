@@ -36,7 +36,11 @@ jobs:
 
       - name: Check formatting
         working-directory: rust_prototype
-        run: cargo fmt --check
+        # Only the workspace packages. A bare `cargo fmt` also formats
+        # local path dependencies, which pulls in the vendored
+        # `hardware-query` crate; third-party code keeps upstream style
+        # (same reasoning as `--no-deps` on clippy below).
+        run: cargo fmt --check -p open-rust-mc -p open-rust-mc-py
 
       - name: Clippy
         working-directory: rust_prototype
@@ -73,7 +77,9 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install ruff
+        # Pinned: an unpinned ruff picks up new default rules on release
+        # and fails CI on unchanged code. Bump deliberately.
+        run: pip install ruff==0.17.7
 
       - name: Lint scripts
         run: ruff check scripts/
