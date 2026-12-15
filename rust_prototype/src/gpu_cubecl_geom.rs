@@ -20,21 +20,30 @@
 //! `EffectiveFill::Void` free-stream) rather than treating them as an
 //! immediate leak; callers detect "no material" via `cell_fill_type !=
 //! FILL_MATERIAL` and free-stream through with `trace_step`, exactly
-//! as a vacuum/air region should. Hex-lattice fills are not
-//! implemented by this walk (only the legacy CUDA path has hex
-//! descent); callers must reject `CellFill::HexLattice` scenes before
-//! upload via [`crate::geometry::flat::check_gpu_supported`] — the
-//! hex branch here is unreachable defensive fallback, not a supported
-//! path.
+//! as a vacuum/air region should.
+//!
+//! Lattices: rectangular (`FILL_LATTICE`, stack `has_lat = 1`) and
+//! hexagonal (`FILL_HEX_LATTICE`, stack `has_lat = 2`, with `lat_ix /
+//! lat_iy / lat_iz` holding the axial `q / r / z` index). Hex lattices
+//! are read from the fixed-stride records built by
+//! [`crate::geometry::flat::HostTables::hex_records`]; the maths
+//! mirrors `HexLattice::{find_element, element_center_local,
+//! distance_to_grid}` in `geometry/lattice.rs` and `gr_hex_*` in
+//! `geom_recursive.cu`.
 
 use cubecl::prelude::*;
 
 pub(crate) use crate::geometry::flat::{
-    BC_REFLECTIVE, BC_TRANSMISSION, BC_VACUUM, FILL_LATTICE, FILL_MATERIAL, FILL_UNIVERSE,
-    FILL_VOID, REGION_COMPLEMENT, REGION_HALFSPACE_NEG, REGION_HALFSPACE_POS, REGION_INTERSECTION,
-    REGION_UNION, SURF_CYL_X, SURF_CYL_Y, SURF_CYL_Z, SURF_PLANE_GENERAL, SURF_PLANE_X,
-    SURF_PLANE_Y, SURF_PLANE_Z, SURF_SPHERE,
+    BC_REFLECTIVE, BC_TRANSMISSION, BC_VACUUM, FILL_HEX_LATTICE, FILL_LATTICE, FILL_MATERIAL,
+    FILL_UNIVERSE, FILL_VOID, HEX_ORIENT_Y, REGION_COMPLEMENT, REGION_HALFSPACE_NEG,
+    REGION_HALFSPACE_POS, REGION_INTERSECTION, REGION_UNION, SURF_CYL_X, SURF_CYL_Y, SURF_CYL_Z,
+    SURF_PLANE_GENERAL, SURF_PLANE_X, SURF_PLANE_Y, SURF_PLANE_Z, SURF_SPHERE,
 };
+
+/// f64 / i32 slots per hex-lattice record (see `HostTables::hex_records`).
+pub(crate) const HEX_F_STRIDE: u32 = crate::geometry::flat::HEX_F_STRIDE as u32;
+pub(crate) const HEX_I_STRIDE: u32 = crate::geometry::flat::HEX_I_STRIDE as u32;
+const SQRT3: f64 = 1.732_050_807_568_877_2;
 
 /// Max recursion depth of the universe/lattice descent (root universe
 /// + up to 3 nested lattices/universes covers every ICSBEP scene).
@@ -445,10 +454,9 @@ pub(crate) fn cross_or_die(
 
 /// Recursive cell-find. Writes the resolved stack into the parallel
 /// `st_*` arrays (length ≥ MAX_DEPTH) and returns the depth (0 = leak).
-/// Single-exit; mirrors `gr_find_cell` (rect lattices + universes;
-/// hex lattices are rejected before upload by
-/// [`crate::geometry::flat::check_gpu_supported`], so that branch is
-/// unreachable defensive fallback here, not a supported path).
+/// Single-exit; mirrors `gr_find_cell` (universes, rect and hex
+/// lattices). `hex_f_off` / `hex_i_off` locate the hex records in
+/// `fdata` / `idata`, and `hex_univ_a` the flattened hex universe map.
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn find_cell(
@@ -470,6 +478,9 @@ pub(crate) fn find_cell(
     lat_universes_a: u32,
     lat_origin_off: u32,
     lat_pitch_off: u32,
+    hex_f_off: u32,
+    hex_i_off: u32,
+    hex_univ_a: u32,
     root_universe: u32,
     wx: f64,
     wy: f64,
@@ -610,13 +621,69 @@ pub(crate) fn find_cell(
                                     lat_iz = iz;
                                 }
                             } else {
-                                // Hex lattice — unsupported on this walk.
-                                // `check_gpu_supported` rejects any scene
-                                // with a HexLattice cell before a kernel
-                                // using this function is ever launched;
-                                // this is unreachable defensive fallback.
-                                depth = u32::new(0);
-                                fc_done = true;
+                                if ft == FILL_HEX_LATTICE {
+                                    // Hex lattice element resolution. Mirrors
+                                    // `HexLattice::find_element` (cube-coord
+                                    // rounding) + `local_position`.
+                                    let hid = u32::cast_from(fd);
+                                    let hf = (hex_f_off + hid * HEX_F_STRIDE) as usize;
+                                    let hi = (hex_i_off + hid * HEX_I_STRIDE) as usize;
+                                    let pitch_xy = fdata[hf + 3];
+                                    let pitch_z = fdata[hf + 4];
+                                    let n_rings = idata[hi];
+                                    let n_axial = idata[hi + 1];
+                                    let orient = idata[hi + 2];
+                                    let uoff = idata[hi + 3];
+                                    let hx = lx - fdata[hf];
+                                    let hy = ly - fdata[hf + 1];
+                                    let hz = lz - fdata[hf + 2];
+                                    let s = pitch_xy / SQRT3;
+                                    // Cartesian -> fractional axial.
+                                    let mut qf = (hx * (SQRT3 / 3.0f64) - hy / 3.0f64) / s;
+                                    let mut rf = (hy * (2.0f64 / 3.0f64)) / s;
+                                    if orient == HEX_ORIENT_Y {
+                                        qf = (hx * (2.0f64 / 3.0f64)) / s;
+                                        rf = (-hx / 3.0f64 + hy * (SQRT3 / 3.0f64)) / s;
+                                    }
+                                    let q = hex_cube_round_q(qf, rf);
+                                    let r = hex_cube_round_r(qf, rf);
+                                    let cs = -q - r;
+                                    let aq = select(q < 0i32, -q, q);
+                                    let ar = select(r < 0i32, -r, r);
+                                    let acs = select(cs < 0i32, -cs, cs);
+                                    let ring = select(aq > ar, aq, ar);
+                                    let ring = select(acs > ring, acs, ring);
+                                    let fzi =
+                                        (hz / pitch_z + f64::cast_from(n_axial) * 0.5).floor();
+                                    let zi = i32::cast_from(fzi);
+                                    if ring > n_rings || zi < 0i32 || zi >= n_axial {
+                                        depth = u32::new(0);
+                                        fc_done = true;
+                                    } else {
+                                        let stride = 2i32 * n_rings + 1i32;
+                                        let linear = zi * stride * stride
+                                            + (r + n_rings) * stride
+                                            + (q + n_rings);
+                                        cur_univ = u32::cast_from(
+                                            idata[(hex_univ_a + u32::cast_from(uoff + linear))
+                                                as usize],
+                                        );
+                                        off_x = fdata[hf] + hex_center_x(pitch_xy, orient, q, r);
+                                        off_y =
+                                            fdata[hf + 1] + hex_center_y(pitch_xy, orient, q, r);
+                                        off_z = fdata[hf + 2]
+                                            + (fzi - f64::cast_from(n_axial) * 0.5 + 0.5) * pitch_z;
+                                        has_lat = i32::new(2);
+                                        lat_id = i32::cast_from(hid);
+                                        lat_ix = q;
+                                        lat_iy = r;
+                                        lat_iz = zi;
+                                    }
+                                } else {
+                                    // Unknown fill type.
+                                    depth = u32::new(0);
+                                    fc_done = true;
+                                }
                             }
                         }
                     }
@@ -631,7 +698,7 @@ pub(crate) fn find_cell(
 /// `(wx,wy,wz)` along `(dx,dy,dz)`, given the current stack of `depth`
 /// frames. Writes results into `out`:
 ///   out[0] = distance, out[1] = surface_idx (−1 = grid), out[2] = bc.
-/// Mirrors `gr_trace_step` (rect grids only). The caller re-resolves the
+/// Mirrors `gr_trace_step` (rect and hex grids). The caller re-resolves the
 /// next cell via `find_cell` at the nudged point.
 #[cube]
 #[allow(clippy::too_many_arguments)]
@@ -647,6 +714,8 @@ pub(crate) fn trace_step(
     cell_region_len_a: u32,
     lat_origin_off: u32,
     lat_pitch_off: u32,
+    hex_f_off: u32,
+    hex_i_off: u32,
     wx: f64,
     wy: f64,
     wz: f64,
@@ -737,6 +806,28 @@ pub(crate) fn trace_step(
                 best_surf = i32::new(-1);
             }
         }
+        if st_has_lat[d as usize] == 2i32 {
+            let hd = hex_grid_dist(
+                idata,
+                fdata,
+                hex_f_off,
+                hex_i_off,
+                u32::cast_from(st_lat_id[d as usize]),
+                plx,
+                ply,
+                plz,
+                dx,
+                dy,
+                dz,
+                st_lat_ix[d as usize],
+                st_lat_iy[d as usize],
+                st_lat_iz[d as usize],
+            );
+            if hd + 1e-9f64 < best_dist {
+                best_dist = hd;
+                best_surf = i32::new(-1);
+            }
+        }
         plx -= st_offx[d as usize];
         ply -= st_offy[d as usize];
         plz -= st_offz[d as usize];
@@ -776,6 +867,158 @@ pub(crate) fn grid_dist(
     best = grid_axis(px - ox, dx, pitx, ix, best);
     best = grid_axis(py - oy, dy, pity, iy, best);
     best = grid_axis(pz - oz, dz, pitz, iz, best);
+    best
+}
+
+/// Cube-coordinate rounding of fractional axial `(qf, rf)`; returns the
+/// rounded `q`. Mirrors `gr_hex_cube_round` / `HexLattice::find_element`.
+#[cube]
+pub(crate) fn hex_cube_round_q(qf: f64, rf: f64) -> i32 {
+    let yf = -qf - rf;
+    let x = qf.round();
+    let y = yf.round();
+    let z = rf.round();
+    let xd = (x - qf).abs();
+    let yd = (y - yf).abs();
+    let zd = (z - rf).abs();
+    let mut q = x;
+    if xd > yd && xd > zd {
+        q = -y - z;
+    }
+    i32::cast_from(q)
+}
+
+/// Companion of [`hex_cube_round_q`]; returns the rounded `r`.
+#[cube]
+pub(crate) fn hex_cube_round_r(qf: f64, rf: f64) -> i32 {
+    let yf = -qf - rf;
+    let x = qf.round();
+    let y = yf.round();
+    let z = rf.round();
+    let xd = (x - qf).abs();
+    let yd = (y - yf).abs();
+    let zd = (z - rf).abs();
+    // Same branch order as `gr_hex_cube_round`: z is recomputed only when
+    // neither the x nor the y residual is the largest.
+    let mut r = z;
+    let x_largest = xd > yd && xd > zd;
+    let y_largest = yd > zd;
+    if !x_largest && !y_largest {
+        r = -x - y;
+    }
+    i32::cast_from(r)
+}
+
+/// x of element `(q, r)`'s centre, relative to the lattice centre.
+#[cube]
+pub(crate) fn hex_center_x(pitch_xy: f64, orient: i32, q: i32, r: i32) -> f64 {
+    let s = pitch_xy / SQRT3;
+    let qf = f64::cast_from(q);
+    let rf = f64::cast_from(r);
+    let mut x = SQRT3 * s * (qf + rf * 0.5);
+    if orient == HEX_ORIENT_Y {
+        x = 1.5 * s * qf;
+    }
+    x
+}
+
+/// y of element `(q, r)`'s centre, relative to the lattice centre.
+#[cube]
+pub(crate) fn hex_center_y(pitch_xy: f64, orient: i32, q: i32, r: i32) -> f64 {
+    let s = pitch_xy / SQRT3;
+    let qf = f64::cast_from(q);
+    let rf = f64::cast_from(r);
+    let mut y = 1.5 * s * rf;
+    if orient == HEX_ORIENT_Y {
+        y = SQRT3 * s * (rf + qf * 0.5);
+    }
+    y
+}
+
+/// One hex edge plane `n·p = d_perp`; returns the smaller of `cur_best`
+/// and the positive crossing distance.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hex_edge(
+    pos_x: f64,
+    pos_y: f64,
+    dx: f64,
+    dy: f64,
+    nx: f64,
+    ny: f64,
+    d_perp: f64,
+    cur_best: f64,
+) -> f64 {
+    let mut best = cur_best;
+    let dn = dx * nx + dy * ny;
+    if dn.abs() > 1e-300f64 {
+        let tt = (d_perp - (pos_x * nx + pos_y * ny)) / dn;
+        if tt > 1e-12f64 && tt < best {
+            best = tt;
+        }
+    }
+    best
+}
+
+/// Hex-lattice distance to the next element boundary (six edges plus the
+/// two axial planes) from `(px, py, pz)` in the lattice's parent frame,
+/// inside element `(q, r, zi)`. Mirrors `gr_hex_distance_to_grid`.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hex_grid_dist(
+    idata: &[i32],
+    fdata: &[f64],
+    hex_f_off: u32,
+    hex_i_off: u32,
+    hid: u32,
+    px: f64,
+    py: f64,
+    pz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    q: i32,
+    r: i32,
+    zi: i32,
+) -> f64 {
+    let hf = (hex_f_off + hid * HEX_F_STRIDE) as usize;
+    let hi = (hex_i_off + hid * HEX_I_STRIDE) as usize;
+    let pitch_xy = fdata[hf + 3];
+    let pitch_z = fdata[hf + 4];
+    let n_axial = idata[hi + 1];
+    let orient = idata[hi + 2];
+    let pos_x = px - fdata[hf] - hex_center_x(pitch_xy, orient, q, r);
+    let pos_y = py - fdata[hf + 1] - hex_center_y(pitch_xy, orient, q, r);
+    let rel_z = pz - fdata[hf + 2];
+    let d_perp = pitch_xy * 0.5;
+    let c30 = SQRT3 * 0.5;
+    let mut best = f64::new(1e30_f32);
+    if orient == HEX_ORIENT_Y {
+        best = hex_edge(pos_x, pos_y, dx, dy, c30, 0.5f64, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, 0.0f64, 1.0f64, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, -c30, 0.5f64, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, -c30, -0.5f64, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, 0.0f64, -1.0f64, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, c30, -0.5f64, d_perp, best);
+    } else {
+        best = hex_edge(pos_x, pos_y, dx, dy, 1.0f64, 0.0f64, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, 0.5f64, c30, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, -0.5f64, c30, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, -1.0f64, 0.0f64, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, -0.5f64, -c30, d_perp, best);
+        best = hex_edge(pos_x, pos_y, dx, dy, 0.5f64, -c30, d_perp, best);
+    }
+    if dz.abs() > 1e-300f64 {
+        let layer_low = (f64::cast_from(zi) - f64::cast_from(n_axial) * 0.5) * pitch_z;
+        let tlo = (layer_low - rel_z) / dz;
+        let thi = (layer_low + pitch_z - rel_z) / dz;
+        if tlo > 1e-12f64 && tlo < best {
+            best = tlo;
+        }
+        if thi > 1e-12f64 && thi < best {
+            best = thi;
+        }
+    }
     best
 }
 

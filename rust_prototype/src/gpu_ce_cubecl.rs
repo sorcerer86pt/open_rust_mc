@@ -1300,13 +1300,16 @@ const G_LAT_UNIV: usize = 13;
 const G_SURF_PARAMS: usize = 14; // f-blob
 const G_LAT_ORIGIN: usize = 15; // f-blob
 const G_LAT_PITCH: usize = 16; // f-blob
+const G_HEX_I: usize = 17; // hex records, HEX_I_STRIDE per lattice
+const G_HEX_UNIV: usize = 18;
+const G_HEX_F: usize = 19; // f-blob, HEX_F_STRIDE per lattice
 const G_HDR: usize = 20;
 
 /// Build the unified CE scene pack from a Geometry + per-nuclide CE
 /// data + per-material nuclide lists. Re-uses the per-nuclide / angular
 /// / fission packers and records base offsets. Errors if `geom` uses a
-/// feature the CubeCL walk doesn't support yet (per-cell rotation, hex
-/// lattice) — see `check_gpu_supported`.
+/// feature the CubeCL walk doesn't support yet (per-cell rotation) —
+/// see `check_gpu_supported`.
 pub fn pack_ce_full(
     tables: &HostTables,
     geom: &Geometry,
@@ -1347,6 +1350,9 @@ pub fn pack_ce_full(
     g_meta[G_LAT_SHAPE] = push_i(&mut idata, &tables.lat_shape);
     g_meta[G_LAT_UNIV_OFF] = push_i(&mut idata, &tables.lat_universes_off);
     g_meta[G_LAT_UNIV] = push_i(&mut idata, &tables.lat_universes);
+    let (hex_f, hex_i) = tables.hex_records();
+    g_meta[G_HEX_I] = push_i(&mut idata, &hex_i);
+    g_meta[G_HEX_UNIV] = push_i(&mut idata, &tables.hex_universes);
     // write geometry meta back
     idata[g_meta_at..g_meta_at + G_HDR].copy_from_slice(&g_meta[..G_HDR]);
 
@@ -1358,9 +1364,11 @@ pub fn pack_ce_full(
     let g_sp = push_f(&mut fdata, &tables.surf_params);
     let g_lo = push_f(&mut fdata, &tables.lat_origin);
     let g_lp = push_f(&mut fdata, &tables.lat_pitch);
+    let g_hf = push_f(&mut fdata, &hex_f);
     idata[g_meta_at + G_SURF_PARAMS] = g_sp;
     idata[g_meta_at + G_LAT_ORIGIN] = g_lo;
     idata[g_meta_at + G_LAT_PITCH] = g_lp;
+    idata[g_meta_at + G_HEX_F] = g_hf;
 
     // ── CE nuclide sub-blob (per-nuclide grid+xs, NUC_HDR header each) ──
     let ce_i_base = idata.len();
@@ -1934,6 +1942,9 @@ fn ce_transport_kernel(
         let lat_origin_off =
             geom_f + u32::cast_from(idata[(geom_i + G_LAT_ORIGIN as u32) as usize]);
         let lat_pitch_off = geom_f + u32::cast_from(idata[(geom_i + G_LAT_PITCH as u32) as usize]);
+        let hex_f_off = geom_f + u32::cast_from(idata[(geom_i + G_HEX_F as u32) as usize]);
+        let hex_i_off = geom_i + u32::cast_from(idata[(geom_i + G_HEX_I as u32) as usize]);
+        let hex_univ_a = geom_i + u32::cast_from(idata[(geom_i + G_HEX_UNIV as u32) as usize]);
 
         // particle state.
         let mut lrng = Array::<u64>::new(2usize);
@@ -1979,6 +1990,9 @@ fn ce_transport_kernel(
             lat_universes_a,
             lat_origin_off,
             lat_pitch_off,
+            hex_f_off,
+            hex_i_off,
+            hex_univ_a,
             root_univ,
             px,
             py,
@@ -2034,6 +2048,8 @@ fn ce_transport_kernel(
                         cell_region_len_a,
                         lat_origin_off,
                         lat_pitch_off,
+                        hex_f_off,
+                        hex_i_off,
                         px,
                         py,
                         pz,
@@ -2152,6 +2168,8 @@ fn ce_transport_kernel(
                         cell_region_len_a,
                         lat_origin_off,
                         lat_pitch_off,
+                        hex_f_off,
+                        hex_i_off,
                         px,
                         py,
                         pz,
@@ -2467,6 +2485,9 @@ fn ce_transport_kernel(
                         lat_universes_a,
                         lat_origin_off,
                         lat_pitch_off,
+                        hex_f_off,
+                        hex_i_off,
+                        hex_univ_a,
                         root_univ,
                         px,
                         py,

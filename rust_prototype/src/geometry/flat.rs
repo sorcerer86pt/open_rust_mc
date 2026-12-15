@@ -111,6 +111,39 @@ pub struct HostTables {
     pub hex_universes: Vec<i32>,
 }
 
+/// f64 slots per hex lattice in [`HostTables::hex_records`]:
+/// `[center.x, center.y, center.z, pitch_xy, pitch_z]`.
+pub const HEX_F_STRIDE: usize = 5;
+/// i32 slots per hex lattice in [`HostTables::hex_records`]:
+/// `[n_rings, n_axial, orientation, universes_off]`, where
+/// `universes_off` indexes into `hex_universes`.
+pub const HEX_I_STRIDE: usize = 4;
+
+impl HostTables {
+    /// Interleave the per-hex-lattice SoA into fixed-stride records
+    /// ([`HEX_F_STRIDE`] f64 + [`HEX_I_STRIDE`] i32 per lattice), so a
+    /// CubeCL kernel locates every hex parameter from two base offsets
+    /// instead of eight. `hex_universes` is uploaded unchanged next to
+    /// them.
+    pub fn hex_records(&self) -> (Vec<f64>, Vec<i32>) {
+        let n = self.hex_pitch_xy.len();
+        let mut f = Vec::with_capacity(n * HEX_F_STRIDE);
+        let mut i = Vec::with_capacity(n * HEX_I_STRIDE);
+        for h in 0..n {
+            f.extend_from_slice(&self.hex_center[h * 3..h * 3 + 3]);
+            f.push(self.hex_pitch_xy[h]);
+            f.push(self.hex_pitch_z[h]);
+            i.extend_from_slice(&[
+                self.hex_n_rings[h],
+                self.hex_n_axial[h],
+                self.hex_orientation[h],
+                self.hex_universes_off[h],
+            ]);
+        }
+        (f, i)
+    }
+}
+
 /// Pack one surface's parameters into `params_out` (stride-8) and its
 /// boundary condition into `bc_out`; return the surface type tag.
 ///
@@ -270,13 +303,8 @@ pub fn finite_aabb(lo: Vec3, hi: Vec3) -> ([f64; 3], [f64; 3]) {
 /// walk descends axis-aligned only and never applies a rotation
 /// matrix during cell entry.
 ///
-/// Call this before packing/uploading a scene to any CubeCL backend.
-/// [`check_gpu_supported`] also calls this and additionally rejects
-/// hex lattices, for backends (transport) where a hex cell resolving
-/// as a silent leak would corrupt physics results — the renderer
-/// instead documents hex as a contained, non-silent v1 limitation
-/// (renders as background), so it calls this rotation-only check
-/// directly rather than `check_gpu_supported`.
+/// Call this before packing/uploading a scene to any CubeCL backend
+/// (or call [`check_gpu_supported`], which is the same check).
 pub fn check_gpu_rotation_supported(geom: &Geometry) -> Result<(), String> {
     if let Some((cell_idx, _)) = geom
         .cells
@@ -300,33 +328,14 @@ pub fn check_gpu_rotation_supported(geom: &Geometry) -> Result<(), String> {
 /// `gpu_transport_cubecl` / `gpu_ce_cubecl`) cannot represent, instead
 /// of silently mis-transporting them.
 ///
-/// - **Per-cell `Mat3` rotation** — see [`check_gpu_rotation_supported`].
-/// - **`CellFill::HexLattice`**: the CubeCL walk (`gpu_cubecl_geom`)
-///   has no hex descent (only the legacy CUDA `.cu` `gr_find_cell`
-///   does); a hex cell would resolve as an immediate leak instead of
-///   the fill it names, silently under-transporting the source.
+/// Today that is only **per-cell `Mat3` rotation** (see
+/// [`check_gpu_rotation_supported`]). Rectangular and hexagonal
+/// lattices are both walked by `gpu_cubecl_geom`.
 ///
 /// Call this before packing/uploading a scene to `pack_transport` /
 /// `pack_ce_full`.
 pub fn check_gpu_supported(geom: &Geometry) -> Result<(), String> {
-    check_gpu_rotation_supported(geom)?;
-    if let Some((cell_idx, _)) = geom
-        .cells
-        .iter()
-        .enumerate()
-        .find(|(_, c)| matches!(c.fill, CellFill::HexLattice(_)))
-    {
-        return Err(format!(
-            "GPU geometry walk does not support CellFill::HexLattice \
-             yet (cell index {cell_idx}). Only the legacy CUDA \
-             recursive descent (`gr_find_cell` in geom_recursive.cu) \
-             implements hex-lattice traversal; the CubeCL walk \
-             (gpu_cubecl_geom) would resolve this cell as an immediate \
-             leak. Use Runner.Cpu / the legacy CUDA backend for hex \
-             scenes."
-        ));
-    }
-    Ok(())
+    check_gpu_rotation_supported(geom)
 }
 
 /// Flatten a whole `Geometry` into [`HostTables`]. Deterministic and

@@ -64,8 +64,11 @@ const M_OFF_UNIV_CELLS_OFF_BASE: usize = 19;
 const M_OFF_LAT_SHAPE: usize = 20;
 const M_OFF_LAT_UNIVERSES_OFF: usize = 21;
 const M_OFF_LAT_UNIVERSES: usize = 22;
+const M_OFF_HEX_I: usize = 23; // hex records, HEX_I_STRIDE per lattice
+const M_OFF_HEX_UNIV: usize = 24;
 // f64-blob element offsets
 const M_OFF_SURF_PARAMS: usize = 29;
+const M_OFF_HEX_F: usize = 30; // hex records, HEX_F_STRIDE per lattice
 const M_OFF_LAT_ORIGIN: usize = 32;
 const M_OFF_LAT_PITCH: usize = 33;
 const M_OFF_MAT_XS: usize = 35; // [σ_t, σ_a, σ_f, ν̄] × n_materials
@@ -122,7 +125,7 @@ fn push_f64(blob: &mut Vec<f64>, src: &[f64]) -> u32 {
 /// kernel. `materials[m]` supplies the four constants for material id
 /// `m`; the kernel reads `mat_xs[m*4 + {0,1,2,3}]`. Errors if `geom`
 /// uses a feature the CubeCL walk doesn't support yet (per-cell
-/// rotation, hex lattice) — see `check_gpu_supported`.
+/// rotation) — see `check_gpu_supported`.
 pub fn pack_transport(
     t: &HostTables,
     geom: &Geometry,
@@ -147,10 +150,14 @@ pub fn pack_transport(
     meta[M_OFF_LAT_SHAPE] = push_i32(&mut idata, &t.lat_shape);
     meta[M_OFF_LAT_UNIVERSES_OFF] = push_i32(&mut idata, &t.lat_universes_off);
     meta[M_OFF_LAT_UNIVERSES] = push_i32(&mut idata, &t.lat_universes);
+    let (hex_f, hex_i) = t.hex_records();
+    meta[M_OFF_HEX_I] = push_i32(&mut idata, &hex_i);
+    meta[M_OFF_HEX_UNIV] = push_i32(&mut idata, &t.hex_universes);
 
     meta[M_OFF_SURF_PARAMS] = push_f64(&mut fdata, &t.surf_params);
     meta[M_OFF_LAT_ORIGIN] = push_f64(&mut fdata, &t.lat_origin);
     meta[M_OFF_LAT_PITCH] = push_f64(&mut fdata, &t.lat_pitch);
+    meta[M_OFF_HEX_F] = push_f64(&mut fdata, &hex_f);
 
     let xs_flat: Vec<f64> = materials
         .iter()
@@ -239,6 +246,9 @@ fn const_xs_kernel(
             let surf_params_off = meta[M_OFF_SURF_PARAMS];
             let lat_origin_off = meta[M_OFF_LAT_ORIGIN];
             let lat_pitch_off = meta[M_OFF_LAT_PITCH];
+            let hex_f_off = meta[M_OFF_HEX_F];
+            let hex_i_off = meta[M_OFF_HEX_I];
+            let hex_univ_a = meta[M_OFF_HEX_UNIV];
             let mat_xs_off = meta[M_OFF_MAT_XS];
             let root_universe = meta[M_ROOT_UNIVERSE];
             let max_events = meta[M_MAX_EVENTS];
@@ -286,6 +296,9 @@ fn const_xs_kernel(
                 lat_universes_a,
                 lat_origin_off,
                 lat_pitch_off,
+                hex_f_off,
+                hex_i_off,
+                hex_univ_a,
                 root_universe,
                 px,
                 py,
@@ -348,6 +361,8 @@ fn const_xs_kernel(
                             cell_region_len_a,
                             lat_origin_off,
                             lat_pitch_off,
+                            hex_f_off,
+                            hex_i_off,
                             px,
                             py,
                             pz,
@@ -424,6 +439,8 @@ fn const_xs_kernel(
                                 cell_region_len_a,
                                 lat_origin_off,
                                 lat_pitch_off,
+                                hex_f_off,
+                                hex_i_off,
                                 px,
                                 py,
                                 pz,
@@ -535,6 +552,9 @@ fn const_xs_kernel(
                             lat_universes_a,
                             lat_origin_off,
                             lat_pitch_off,
+                            hex_f_off,
+                            hex_i_off,
+                            hex_univ_a,
                             root_universe,
                             px,
                             py,
@@ -866,6 +886,382 @@ mod tests {
         for (x, y, z) in &batch.fission_sites {
             let r = (x * x + y * y + z * z).sqrt();
             assert!(r <= 10.0 + 1e-6, "fission site outside sphere: r={r}");
+        }
+    }
+
+    // ── Hex-lattice walk parity (GPU `find_cell` / `trace_step` vs CPU) ──
+
+    // CUDA only: the probe keeps the same private stack arrays as the
+    // transport kernel, which fault on Vulkan (cubecl#1336).
+
+    /// Frames recorded per probe point.
+    #[cfg(feature = "cuda")]
+    const PROBE_FRAMES: u32 = 4;
+    /// f64 slots per probe point: `[depth, distance, then per frame
+    /// (cell, has_lat, ix, iy, iz)]`.
+    #[cfg(feature = "cuda")]
+    const PROBE_STRIDE: u32 = 2 + PROBE_FRAMES * 5;
+
+    /// Runs the shared walk at each `(pos, dir)` and records the stack
+    /// plus the `trace_step` distance.
+    #[cfg(feature = "cuda")]
+    #[cube(launch)]
+    fn walk_probe_kernel(meta: &[u32], idata: &[i32], fdata: &[f64], pts: &[f64], out: &mut [f64]) {
+        let tid = ABSOLUTE_POS;
+        if tid < meta[M_N_PARTICLES] as usize {
+            let mut st_cell = Array::<i32>::new(MAX_DEPTH_USIZE);
+            let mut st_offx = Array::<f64>::new(MAX_DEPTH_USIZE);
+            let mut st_offy = Array::<f64>::new(MAX_DEPTH_USIZE);
+            let mut st_offz = Array::<f64>::new(MAX_DEPTH_USIZE);
+            let mut st_has_lat = Array::<i32>::new(MAX_DEPTH_USIZE);
+            let mut st_lat_id = Array::<i32>::new(MAX_DEPTH_USIZE);
+            let mut st_lat_ix = Array::<i32>::new(MAX_DEPTH_USIZE);
+            let mut st_lat_iy = Array::<i32>::new(MAX_DEPTH_USIZE);
+            let mut st_lat_iz = Array::<i32>::new(MAX_DEPTH_USIZE);
+            let mut ts = Array::<f64>::new(3usize);
+            let p = tid * 6;
+            let wx = pts[p];
+            let wy = pts[p + 1];
+            let wz = pts[p + 2];
+            let depth = find_cell(
+                idata,
+                fdata,
+                meta[M_OFF_SURF_PARAMS],
+                meta[M_OFF_SURF_TYPE],
+                meta[M_OFF_REGION_OP],
+                meta[M_OFF_REGION_ARG],
+                meta[M_OFF_CELL_REGION_OFF],
+                meta[M_OFF_CELL_REGION_LEN],
+                meta[M_OFF_CELL_FILL_TYPE],
+                meta[M_OFF_CELL_FILL_DATA],
+                meta[M_OFF_UNIV_CELLS_OFF_BASE],
+                meta[M_OFF_UNIV_CELLS_LEN],
+                meta[M_OFF_UNIV_CELL_INDICES],
+                meta[M_OFF_LAT_SHAPE],
+                meta[M_OFF_LAT_UNIVERSES_OFF],
+                meta[M_OFF_LAT_UNIVERSES],
+                meta[M_OFF_LAT_ORIGIN],
+                meta[M_OFF_LAT_PITCH],
+                meta[M_OFF_HEX_F],
+                meta[M_OFF_HEX_I],
+                meta[M_OFF_HEX_UNIV],
+                meta[M_ROOT_UNIVERSE],
+                wx,
+                wy,
+                wz,
+                st_cell.as_mut_slice(),
+                st_offx.as_mut_slice(),
+                st_offy.as_mut_slice(),
+                st_offz.as_mut_slice(),
+                st_has_lat.as_mut_slice(),
+                st_lat_id.as_mut_slice(),
+                st_lat_ix.as_mut_slice(),
+                st_lat_iy.as_mut_slice(),
+                st_lat_iz.as_mut_slice(),
+            );
+            let o = tid * PROBE_STRIDE as usize;
+            out[o] = f64::cast_from(depth);
+            out[o + 1] = -1.0f64;
+            if depth > 0u32 {
+                trace_step(
+                    idata,
+                    fdata,
+                    meta[M_OFF_SURF_PARAMS],
+                    meta[M_OFF_SURF_TYPE],
+                    meta[M_OFF_SURF_BC],
+                    meta[M_OFF_REGION_OP],
+                    meta[M_OFF_REGION_ARG],
+                    meta[M_OFF_CELL_REGION_OFF],
+                    meta[M_OFF_CELL_REGION_LEN],
+                    meta[M_OFF_LAT_ORIGIN],
+                    meta[M_OFF_LAT_PITCH],
+                    meta[M_OFF_HEX_F],
+                    meta[M_OFF_HEX_I],
+                    wx,
+                    wy,
+                    wz,
+                    pts[p + 3],
+                    pts[p + 4],
+                    pts[p + 5],
+                    depth,
+                    st_cell.as_mut_slice(),
+                    st_offx.as_mut_slice(),
+                    st_offy.as_mut_slice(),
+                    st_offz.as_mut_slice(),
+                    st_has_lat.as_mut_slice(),
+                    st_lat_id.as_mut_slice(),
+                    st_lat_ix.as_mut_slice(),
+                    st_lat_iy.as_mut_slice(),
+                    st_lat_iz.as_mut_slice(),
+                    ts.as_mut_slice(),
+                );
+                out[o + 1] = ts[0];
+            }
+            for d in 0..PROBE_FRAMES {
+                let f = o + 2 + (d * 5u32) as usize;
+                if d < depth {
+                    out[f] = f64::cast_from(st_cell[d as usize]);
+                    out[f + 1] = f64::cast_from(st_has_lat[d as usize]);
+                    out[f + 2] = f64::cast_from(st_lat_ix[d as usize]);
+                    out[f + 3] = f64::cast_from(st_lat_iy[d as usize]);
+                    out[f + 4] = f64::cast_from(st_lat_iz[d as usize]);
+                } else {
+                    out[f] = -1.0f64;
+                    out[f + 1] = 0.0f64;
+                    out[f + 2] = 0.0f64;
+                    out[f + 3] = 0.0f64;
+                    out[f + 4] = 0.0f64;
+                }
+            }
+        }
+    }
+
+    /// Two-ring, two-layer hex lattice inside a box. Ring 0–1 elements
+    /// hold a pin universe (fuel cylinder + water); ring 2 holds a
+    /// water-only universe, so the leaf cell tells the elements apart.
+    /// The box corners lie outside ring 2, so the probe also covers the
+    /// lattice leak path.
+    #[cfg(feature = "cuda")]
+    fn hex_box(orientation: crate::geometry::lattice::HexOrientation) -> crate::geometry::Geometry {
+        use crate::geometry::lattice::HexLattice;
+        let half = 2.6_f64;
+        let surfaces = vec![
+            Surface::CylinderZ {
+                center_x: 0.0,
+                center_y: 0.0,
+                radius: 0.3,
+                bc: BoundaryCondition::Transmission,
+            },
+            Surface::PlaneX {
+                x0: -half,
+                bc: BoundaryCondition::Vacuum,
+            },
+            Surface::PlaneX {
+                x0: half,
+                bc: BoundaryCondition::Vacuum,
+            },
+            Surface::PlaneY {
+                y0: -half,
+                bc: BoundaryCondition::Vacuum,
+            },
+            Surface::PlaneY {
+                y0: half,
+                bc: BoundaryCondition::Vacuum,
+            },
+            Surface::PlaneZ {
+                z0: -10.0,
+                bc: BoundaryCondition::Vacuum,
+            },
+            Surface::PlaneZ {
+                z0: 10.0,
+                bc: BoundaryCondition::Vacuum,
+            },
+        ];
+        let cells = vec![
+            Cell::new(CellId(0), cell::inside(0), CellFill::Material(0)),
+            Cell::new(CellId(1), cell::outside(0), CellFill::Material(1)),
+            Cell::new(
+                CellId(2),
+                cell::intersect_all(vec![
+                    cell::outside(1),
+                    cell::inside(2),
+                    cell::outside(3),
+                    cell::inside(4),
+                    cell::outside(5),
+                    cell::inside(6),
+                ]),
+                CellFill::HexLattice(0),
+            ),
+            Cell::new(
+                CellId(3),
+                cell::Region::Union(Box::new(cell::inside(0)), Box::new(cell::outside(0))),
+                CellFill::Material(1),
+            ),
+        ];
+        let universes = vec![
+            Universe::new(UniverseId(0), vec![2]),
+            Universe::new(UniverseId(1), vec![0, 1]),
+            Universe::new(UniverseId(2), vec![3]),
+        ];
+        let n_rings = 2i32;
+        let n_axial = 2usize;
+        let stride = (2 * n_rings + 1) as usize;
+        let mut hex_universes = vec![UniverseId(2); stride * stride * n_axial];
+        for zi in 0..n_axial {
+            for q in -n_rings..=n_rings {
+                for r in -n_rings..=n_rings {
+                    let ring = q.abs().max(r.abs()).max((q + r).abs());
+                    if ring <= 1 {
+                        let i = zi * stride * stride
+                            + (r + n_rings) as usize * stride
+                            + (q + n_rings) as usize;
+                        hex_universes[i] = UniverseId(1);
+                    }
+                }
+            }
+        }
+        let hex = HexLattice {
+            center: Vec3::new(0.0, 0.0, 0.0),
+            pitch_xy: 1.0,
+            pitch_z: 10.0,
+            n_rings: n_rings as usize,
+            n_axial,
+            orientation,
+            universes: hex_universes,
+            material_overrides: None,
+        };
+        crate::geometry::Geometry::new(surfaces, cells, universes, Vec::new(), UniverseId(0))
+            .expect("hex box")
+            .with_hex_lattices(vec![hex])
+            .expect("hex lattices validated")
+    }
+
+    /// Run the probe kernel on `device` for every `(pos, dir)` and compare
+    /// the stack and trace distance with `find_cell_recursive` /
+    /// `trace_step_recursive`. Returns `false` when no device is usable.
+    #[cfg(feature = "cuda")]
+    fn check_hex_walk_parity(
+        device: &cubecl::Device,
+        orientation: crate::geometry::lattice::HexOrientation,
+    ) -> bool {
+        use crate::geometry::ray::{find_cell_recursive, trace_step_recursive};
+
+        let geom = hex_box(orientation);
+        let tables = build_host_tables(&geom);
+        let mats = [ConstXs {
+            sigma_t: 1.0,
+            sigma_a: 0.5,
+            sigma_f: 0.0,
+            nu_bar: 0.0,
+        }];
+        let packed = pack_transport(&tables, &geom, &mats).expect("pack_transport");
+
+        // Deterministic points over the box (LCG), random unit directions.
+        let n = 4000usize;
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut pts = Vec::with_capacity(n * 6);
+        for _ in 0..n {
+            let x = (next() * 2.0 - 1.0) * 2.55;
+            let y = (next() * 2.0 - 1.0) * 2.55;
+            let z = (next() * 2.0 - 1.0) * 9.5;
+            let mu = next() * 2.0 - 1.0;
+            let phi = next() * std::f64::consts::TAU;
+            let st = (1.0 - mu * mu).sqrt();
+            pts.extend_from_slice(&[x, y, z, st * phi.cos(), st * phi.sin(), mu]);
+        }
+
+        let run = || -> Vec<f64> {
+            let client = device.client();
+            let mut meta = packed.meta.clone();
+            meta[M_N_PARTICLES] = n as u32;
+            let meta_h = client.create_from_slice(u32::as_bytes(&meta));
+            let idata_h = client.create_from_slice(i32::as_bytes(&packed.idata));
+            let fdata_h = client.create_from_slice(f64::as_bytes(&packed.fdata));
+            let pts_h = client.create_from_slice(f64::as_bytes(&pts));
+            let out_len = n * PROBE_STRIDE as usize;
+            let out_h = client.create_from_slice(f64::as_bytes(&vec![0.0f64; out_len]));
+            let threads = 64u32;
+            // SAFETY: each buffer length matches its allocation; the kernel
+            // guards on `tid < n` and writes only its own PROBE_STRIDE slots.
+            unsafe {
+                walk_probe_kernel::launch(
+                    &client,
+                    CubeCount::Static(n.div_ceil(threads as usize) as u32, 1, 1),
+                    CubeDim::new_1d(threads),
+                    BufferArg::from_raw_parts(meta_h, meta.len()),
+                    BufferArg::from_raw_parts(idata_h, packed.idata.len()),
+                    BufferArg::from_raw_parts(fdata_h, packed.fdata.len()),
+                    BufferArg::from_raw_parts(pts_h, n * 6),
+                    BufferArg::from_raw_parts(out_h.clone(), out_len),
+                );
+            }
+            let bytes = client.read_one(out_h).expect("readback probe output");
+            f64::from_bytes(&bytes).to_vec()
+        };
+        let out = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+            Ok(o) => o,
+            Err(_) => return false,
+        };
+
+        let mut n_hex = 0usize;
+        let mut n_leak = 0usize;
+        let mut n_outer = 0usize;
+        for i in 0..n {
+            let pos = Vec3::new(pts[i * 6], pts[i * 6 + 1], pts[i * 6 + 2]);
+            let dir = Vec3::new(pts[i * 6 + 3], pts[i * 6 + 4], pts[i * 6 + 5]);
+            let o = &out[i * PROBE_STRIDE as usize..(i + 1) * PROBE_STRIDE as usize];
+            let gpu_depth = o[0] as usize;
+            match find_cell_recursive(pos, &geom) {
+                None => {
+                    assert_eq!(
+                        gpu_depth, 0,
+                        "point {i} {pos:?}: CPU leaks, GPU depth {gpu_depth}"
+                    );
+                    n_leak += 1;
+                }
+                Some(stack) => {
+                    assert_eq!(
+                        gpu_depth,
+                        stack.len(),
+                        "point {i} {pos:?}: depth CPU {} GPU {gpu_depth}",
+                        stack.len()
+                    );
+                    for (d, frame) in stack.iter().enumerate() {
+                        let f = &o[2 + d * 5..2 + d * 5 + 5];
+                        assert_eq!(f[0] as u32, frame.cell_idx, "point {i} frame {d}: cell");
+                        match frame.hex_lattice {
+                            Some((_, [q, r, zi])) => {
+                                assert_eq!(f[1] as i32, 2, "point {i} frame {d}: has_lat");
+                                assert_eq!(
+                                    [f[2] as i32, f[3] as i32, f[4] as i32],
+                                    [q, r, zi],
+                                    "point {i} {pos:?} frame {d}: hex element"
+                                );
+                                n_hex += 1;
+                                if q.abs().max(r.abs()).max((q + r).abs()) == 2 {
+                                    n_outer += 1;
+                                }
+                            }
+                            None => assert_eq!(f[1] as i32, 0, "point {i} frame {d}: has_lat"),
+                        }
+                    }
+                    let hit = trace_step_recursive(&stack, pos, dir, &geom).expect("trace");
+                    let tol = 1e-9 * (1.0 + hit.distance.abs());
+                    assert!(
+                        (o[1] - hit.distance).abs() <= tol,
+                        "point {i} {pos:?} dir {dir:?}: distance CPU {} GPU {}",
+                        hit.distance,
+                        o[1]
+                    );
+                }
+            }
+        }
+        eprintln!(
+            "hex walk parity ({orientation:?}): {n} points, {n_hex} in hex elements \
+             ({n_outer} in ring 2), {n_leak} leaked"
+        );
+        assert!(n_hex > n / 2, "too few points landed in hex elements");
+        assert!(n_outer > 0, "no points reached ring 2");
+        assert!(n_leak > 0, "no points exercised the lattice leak path");
+        true
+    }
+
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn cuda_hex_walk_matches_cpu() {
+        use crate::geometry::lattice::HexOrientation;
+        let device = cubecl::Device::Cuda(cubecl::cuda::CudaDevice::default());
+        for orientation in [HexOrientation::Y, HexOrientation::X] {
+            if !check_hex_walk_parity(&device, orientation) {
+                eprintln!("no usable CUDA device — skipping hex walk parity test");
+                return;
+            }
         }
     }
 }

@@ -31,10 +31,9 @@
 //!  - **No per-thread scratch** — surface values are evaluated on demand
 //!    inside the region stack-machine instead of precomputed.
 //!
-//! Scope (v1): rectangular lattices + nested universes are walked fully
-//! (covers the PWR-assembly and LCT cluster hero scenes). Hex lattices
-//! fall through to a leak (render as background) — only `hex_minicore`
-//! uses them; full hex descent is a follow-up.
+//! Scope: nested universes, rectangular lattices and hex lattices, via
+//! the shared `find_cell` / `trace_step` walk in `crate::gpu_cubecl_geom`
+//! (the same code the CubeCL transport kernels run).
 //!
 //! The geometry SoA comes from the backend-agnostic
 //! [`crate::geometry::flat::build_host_tables`], shared with the CUDA
@@ -47,13 +46,11 @@ use cubecl::prelude::*;
 
 use crate::geometry::Geometry;
 use crate::geometry::flat::{
-    self, FILL_LATTICE, FILL_MATERIAL, FILL_UNIVERSE, FILL_VOID, HostTables, REGION_HALFSPACE_NEG,
-    REGION_HALFSPACE_POS, SURF_CYL_X, SURF_CYL_Y, SURF_CYL_Z, SURF_PLANE_GENERAL, SURF_PLANE_X,
-    SURF_PLANE_Y, SURF_PLANE_Z, SURF_SPHERE, check_gpu_rotation_supported,
+    self, FILL_MATERIAL, HostTables, REGION_HALFSPACE_NEG, REGION_HALFSPACE_POS, SURF_CYL_X,
+    SURF_CYL_Y, SURF_CYL_Z, SURF_PLANE_GENERAL, SURF_PLANE_X, SURF_PLANE_Y, SURF_PLANE_Z,
+    SURF_SPHERE, check_gpu_rotation_supported,
 };
-use crate::gpu_cubecl_geom::{
-    MAX_DEPTH, MAX_DEPTH_USIZE, SURF_STRIDE, cell_contains, grid_dist, surf_dist, surf_eval,
-};
+use crate::gpu_cubecl_geom::{MAX_DEPTH_USIZE, SURF_STRIDE, find_cell, surf_eval, trace_step};
 
 // ── meta header layout (u32 slots) ──────────────────────────────────
 // Scalar counts + element-offsets locating each sub-array inside the
@@ -85,10 +82,13 @@ const M_OFF_UNIV_CELLS_OFF_BASE: usize = 19; // univ_cells_off array start
 const M_OFF_LAT_SHAPE: usize = 20;
 const M_OFF_LAT_UNIVERSES_OFF: usize = 21;
 const M_OFF_LAT_UNIVERSES: usize = 22;
+const M_OFF_HEX_I: usize = 23; // hex records, HEX_I_STRIDE per lattice
+const M_OFF_HEX_UNIV: usize = 24;
 const M_OFF_PALETTE: usize = 27;
 const M_OFF_OPAQUE: usize = 28;
 // f64-blob element offsets
 const M_OFF_SURF_PARAMS: usize = 29;
+const M_OFF_HEX_F: usize = 30; // hex records, HEX_F_STRIDE per lattice
 const M_OFF_LAT_ORIGIN: usize = 32;
 const M_OFF_LAT_PITCH: usize = 33;
 /// Per-material absorption coefficient (alpha-per-cm) for transparent
@@ -210,9 +210,7 @@ fn push_f64(blob: &mut Vec<f64>, src: &[f64]) -> u32 {
 /// materials ignore it. Length must match `palette` / `opaque`.
 ///
 /// Errors if `geom` uses a per-cell `Mat3` rotation, which this walk
-/// can't represent (hex lattices are a documented, non-silent v1
-/// limitation instead — see the module doc comment — so they're not
-/// rejected here).
+/// can't represent.
 pub fn pack_scene(
     t: &HostTables,
     geom: &Geometry,
@@ -239,6 +237,9 @@ pub fn pack_scene(
     meta[M_OFF_LAT_SHAPE] = push_i32(&mut idata, &t.lat_shape);
     meta[M_OFF_LAT_UNIVERSES_OFF] = push_i32(&mut idata, &t.lat_universes_off);
     meta[M_OFF_LAT_UNIVERSES] = push_i32(&mut idata, &t.lat_universes);
+    let (hex_f, hex_i) = t.hex_records();
+    meta[M_OFF_HEX_I] = push_i32(&mut idata, &hex_i);
+    meta[M_OFF_HEX_UNIV] = push_i32(&mut idata, &t.hex_universes);
 
     let palette_flat: Vec<i32> = palette
         .iter()
@@ -251,6 +252,7 @@ pub fn pack_scene(
     meta[M_OFF_SURF_PARAMS] = push_f64(&mut fdata, &t.surf_params);
     meta[M_OFF_LAT_ORIGIN] = push_f64(&mut fdata, &t.lat_origin);
     meta[M_OFF_LAT_PITCH] = push_f64(&mut fdata, &t.lat_pitch);
+    meta[M_OFF_HEX_F] = push_f64(&mut fdata, &hex_f);
     meta[M_OFF_ABSORB] = push_f64(&mut fdata, absorb);
 
     meta[M_N_SURFACES] = geom.surfaces.len() as u32;
@@ -412,6 +414,9 @@ fn raycast(meta: &[u32], idata: &[i32], fdata: &[f64], cam: &[f64], out: &mut [u
         let surf_params_off = meta[M_OFF_SURF_PARAMS];
         let lat_origin_off = meta[M_OFF_LAT_ORIGIN];
         let lat_pitch_off = meta[M_OFF_LAT_PITCH];
+        let hex_f_off = meta[M_OFF_HEX_F];
+        let hex_i_off = meta[M_OFF_HEX_I];
+        let hex_univ_a = meta[M_OFF_HEX_UNIV];
         let absorb_off = meta[M_OFF_ABSORB];
         let n_materials = meta[M_N_MATERIALS];
         let root_universe = meta[M_ROOT_UNIVERSE];
@@ -498,6 +503,7 @@ fn raycast(meta: &[u32], idata: &[i32], fdata: &[f64], cam: &[f64], out: &mut [u
             let mut st_lat_iy = Array::<i32>::new(MAX_DEPTH_USIZE);
             let mut st_lat_iz = Array::<i32>::new(MAX_DEPTH_USIZE);
             let mut normal = Array::<f64>::new(3usize);
+            let mut ts = Array::<f64>::new(3usize);
 
             // Front-to-back alpha compositing accumulators. The ray-march
             // visits surfaces strictly in order, so transparency is exact
@@ -527,159 +533,45 @@ fn raycast(meta: &[u32], idata: &[i32], fdata: &[f64], cam: &[f64], out: &mut [u
                         let wz = oz + rdz * t;
 
                         // ── find_cell at (wx,wy,wz): descend universes /
-                        // rect lattices, filling the stack. Single-exit.
-                        let mut depth = u32::new(0);
-                        let mut cur_univ = root_universe;
-                        let mut off_x = f64::new(0.0_f32);
-                        let mut off_y = f64::new(0.0_f32);
-                        let mut off_z = f64::new(0.0_f32);
-                        let mut has_lat = i32::new(0);
-                        let mut lat_id = i32::new(0);
-                        let mut lat_ix = i32::new(0);
-                        let mut lat_iy = i32::new(0);
-                        let mut lat_iz = i32::new(0);
-                        let mut lx = wx;
-                        let mut ly = wy;
-                        let mut lz = wz;
-                        let mut leak = false;
-                        let mut fc_done = false;
+                        // rect and hex lattices, filling the stack (shared walk).
+                        let depth = find_cell(
+                            idata,
+                            fdata,
+                            surf_params_off,
+                            surf_type_off,
+                            region_op_off,
+                            region_arg_off,
+                            cell_region_off_a,
+                            cell_region_len_a,
+                            cell_fill_type_a,
+                            cell_fill_data_a,
+                            univ_cells_off_base,
+                            univ_cells_len_a,
+                            univ_cell_indices_a,
+                            lat_shape_off,
+                            lat_universes_off_a,
+                            lat_universes_a,
+                            lat_origin_off,
+                            lat_pitch_off,
+                            hex_f_off,
+                            hex_i_off,
+                            hex_univ_a,
+                            root_universe,
+                            wx,
+                            wy,
+                            wz,
+                            st_cell.as_mut_slice(),
+                            st_offx.as_mut_slice(),
+                            st_offy.as_mut_slice(),
+                            st_offz.as_mut_slice(),
+                            st_has_lat.as_mut_slice(),
+                            st_lat_id.as_mut_slice(),
+                            st_lat_ix.as_mut_slice(),
+                            st_lat_iy.as_mut_slice(),
+                            st_lat_iz.as_mut_slice(),
+                        );
 
-                        for _d in 0..MAX_DEPTH {
-                            if !fc_done {
-                                lx -= off_x;
-                                ly -= off_y;
-                                lz -= off_z;
-
-                                // Scan this universe's cells.
-                                let c_off = idata[(univ_cells_off_base + cur_univ) as usize];
-                                let c_len = idata[(univ_cells_len_a + cur_univ) as usize];
-                                let mut chosen = i32::new(-1);
-                                let mut ci_idx = i32::new(0);
-                                for k in 0..u32::cast_from(c_len) {
-                                    if chosen < 0i32 {
-                                        let cand =
-                                            idata[(univ_cell_indices_a + u32::cast_from(c_off) + k)
-                                                as usize];
-                                        let r_off = idata
-                                            [(cell_region_off_a + u32::cast_from(cand)) as usize];
-                                        let r_len = idata
-                                            [(cell_region_len_a + u32::cast_from(cand)) as usize];
-                                        let inside = cell_contains(
-                                            idata,
-                                            fdata,
-                                            surf_params_off,
-                                            surf_type_off,
-                                            region_op_off,
-                                            region_arg_off,
-                                            u32::cast_from(r_off),
-                                            u32::cast_from(r_len),
-                                            lx,
-                                            ly,
-                                            lz,
-                                        );
-                                        if inside == 1u32 {
-                                            chosen = cand;
-                                            ci_idx = cand;
-                                        }
-                                    }
-                                }
-
-                                if chosen < 0i32 {
-                                    leak = true;
-                                    fc_done = true;
-                                } else {
-                                    // Push frame.
-                                    st_cell[depth as usize] = ci_idx;
-                                    st_offx[depth as usize] = off_x;
-                                    st_offy[depth as usize] = off_y;
-                                    st_offz[depth as usize] = off_z;
-                                    st_has_lat[depth as usize] = has_lat;
-                                    st_lat_id[depth as usize] = lat_id;
-                                    st_lat_ix[depth as usize] = lat_ix;
-                                    st_lat_iy[depth as usize] = lat_iy;
-                                    st_lat_iz[depth as usize] = lat_iz;
-                                    depth += 1;
-
-                                    let ft =
-                                        idata[(cell_fill_type_a + u32::cast_from(ci_idx)) as usize];
-                                    let fd =
-                                        idata[(cell_fill_data_a + u32::cast_from(ci_idx)) as usize];
-                                    if ft == FILL_MATERIAL {
-                                        fc_done = true;
-                                    } else {
-                                        if ft == FILL_VOID {
-                                            fc_done = true;
-                                        } else {
-                                            if ft == FILL_UNIVERSE {
-                                                cur_univ = u32::cast_from(fd);
-                                                off_x = 0.0f64;
-                                                off_y = 0.0f64;
-                                                off_z = 0.0f64;
-                                                has_lat = 0i32;
-                                            } else {
-                                                if ft == FILL_LATTICE {
-                                                    // Rect lattice element resolution.
-                                                    let lid = u32::cast_from(fd);
-                                                    let org =
-                                                        (lat_origin_off + lid * 3u32) as usize;
-                                                    let pit = (lat_pitch_off + lid * 3u32) as usize;
-                                                    let shp = (lat_shape_off + lid * 3u32) as usize;
-                                                    let rx = lx - fdata[org];
-                                                    let ry = ly - fdata[org + 1];
-                                                    let rz = lz - fdata[org + 2];
-                                                    let fix = (rx / fdata[pit]).floor();
-                                                    let fiy = (ry / fdata[pit + 1]).floor();
-                                                    let fiz = (rz / fdata[pit + 2]).floor();
-                                                    let ix = i32::cast_from(fix);
-                                                    let iy = i32::cast_from(fiy);
-                                                    let iz = i32::cast_from(fiz);
-                                                    let sh0 = idata[shp];
-                                                    let sh1 = idata[shp + 1];
-                                                    let sh2 = idata[shp + 2];
-                                                    let inb = ix >= 0i32
-                                                        && iy >= 0i32
-                                                        && iz >= 0i32
-                                                        && ix < sh0
-                                                        && iy < sh1
-                                                        && iz < sh2;
-                                                    if !inb {
-                                                        leak = true;
-                                                        fc_done = true;
-                                                    } else {
-                                                        let slab_n = sh0 * sh1;
-                                                        let linear = iz * slab_n + iy * sh0 + ix;
-                                                        let luoff = idata
-                                                            [(lat_universes_off_a + lid) as usize];
-                                                        cur_univ = u32::cast_from(
-                                                            idata[(lat_universes_a
-                                                                + u32::cast_from(luoff + linear))
-                                                                as usize],
-                                                        );
-                                                        off_x =
-                                                            fdata[org] + (fix + 0.5) * fdata[pit];
-                                                        off_y = fdata[org + 1]
-                                                            + (fiy + 0.5) * fdata[pit + 1];
-                                                        off_z = fdata[org + 2]
-                                                            + (fiz + 0.5) * fdata[pit + 2];
-                                                        has_lat = 1i32;
-                                                        lat_id = i32::cast_from(lid);
-                                                        lat_ix = ix;
-                                                        lat_iy = iy;
-                                                        lat_iz = iz;
-                                                    }
-                                                } else {
-                                                    // Hex lattice (v1: treat as leak).
-                                                    leak = true;
-                                                    fc_done = true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if leak || depth == 0u32 {
+                        if depth == 0u32 {
                             t += micro;
                         } else {
                             let ci = st_cell[(depth - 1) as usize];
@@ -817,84 +709,41 @@ fn raycast(meta: &[u32], idata: &[i32], fdata: &[f64], cam: &[f64], out: &mut [u
                                 done = true;
                             } else {
                                 // Transparent (air/void) — step to next surface
-                                // crossing across all stack cells + rect grids.
-                                let mut best_dist = f64::new(1e30_f32);
-
-                                // Per-frame local positions.
-                                let mut flx = wx;
-                                let mut fly = wy;
-                                let mut flz = wz;
-                                for d in 0..depth {
-                                    flx -= st_offx[d as usize];
-                                    fly -= st_offy[d as usize];
-                                    flz -= st_offz[d as usize];
-                                    let cci = st_cell[d as usize];
-                                    let r_off =
-                                        idata[(cell_region_off_a + u32::cast_from(cci)) as usize];
-                                    let r_len =
-                                        idata[(cell_region_len_a + u32::cast_from(cci)) as usize];
-                                    for i in 0..u32::cast_from(r_len) {
-                                        let op = idata
-                                            [(region_op_off + u32::cast_from(r_off) + i) as usize];
-                                        let arg = idata
-                                            [(region_arg_off + u32::cast_from(r_off) + i) as usize];
-                                        let is_hs = op == REGION_HALFSPACE_POS
-                                            || op == REGION_HALFSPACE_NEG;
-                                        if is_hs {
-                                            let dd = surf_dist(
-                                                idata,
-                                                fdata,
-                                                surf_params_off,
-                                                surf_type_off,
-                                                u32::cast_from(arg),
-                                                flx,
-                                                fly,
-                                                flz,
-                                                rdx,
-                                                rdy,
-                                                rdz,
-                                            );
-                                            if dd < best_dist {
-                                                best_dist = dd;
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Rect-lattice grid crossings (parent frame).
-                                let mut plx = wx;
-                                let mut ply = wy;
-                                let mut plz = wz;
-                                for d in 0..depth {
-                                    if st_has_lat[d as usize] == 1i32 {
-                                        let lid = u32::cast_from(st_lat_id[d as usize]);
-                                        let org = (lat_origin_off + lid * 3u32) as usize;
-                                        let pit = (lat_pitch_off + lid * 3u32) as usize;
-                                        let gd = grid_dist(
-                                            plx,
-                                            ply,
-                                            plz,
-                                            rdx,
-                                            rdy,
-                                            rdz,
-                                            fdata[org],
-                                            fdata[org + 1],
-                                            fdata[org + 2],
-                                            fdata[pit],
-                                            fdata[pit + 1],
-                                            fdata[pit + 2],
-                                            st_lat_ix[d as usize],
-                                            st_lat_iy[d as usize],
-                                            st_lat_iz[d as usize],
-                                        );
-                                        if gd + 1e-9f64 < best_dist {
-                                            best_dist = gd;
-                                        }
-                                    }
-                                    plx -= st_offx[d as usize];
-                                    ply -= st_offy[d as usize];
-                                    plz -= st_offz[d as usize];
-                                }
+                                // crossing across all stack cells + rect/hex grids,
+                                // via the shared walk.
+                                trace_step(
+                                    idata,
+                                    fdata,
+                                    surf_params_off,
+                                    surf_type_off,
+                                    surf_bc_off,
+                                    region_op_off,
+                                    region_arg_off,
+                                    cell_region_off_a,
+                                    cell_region_len_a,
+                                    lat_origin_off,
+                                    lat_pitch_off,
+                                    hex_f_off,
+                                    hex_i_off,
+                                    wx,
+                                    wy,
+                                    wz,
+                                    rdx,
+                                    rdy,
+                                    rdz,
+                                    depth,
+                                    st_cell.as_mut_slice(),
+                                    st_offx.as_mut_slice(),
+                                    st_offy.as_mut_slice(),
+                                    st_offz.as_mut_slice(),
+                                    st_has_lat.as_mut_slice(),
+                                    st_lat_id.as_mut_slice(),
+                                    st_lat_ix.as_mut_slice(),
+                                    st_lat_iy.as_mut_slice(),
+                                    st_lat_iz.as_mut_slice(),
+                                    ts.as_mut_slice(),
+                                );
+                                let best_dist = ts[0];
 
                                 if best_dist >= 1e29f64 {
                                     done = true;
@@ -951,7 +800,6 @@ fn raycast(meta: &[u32], idata: &[i32], fdata: &[f64], cam: &[f64], out: &mut [u
                 acc_g + trans * f64::cast_from((bg / 256u32) % 256u32),
                 acc_b + trans * f64::cast_from(bg % 256u32),
             );
-            let _ = surf_bc_off;
         }
         out[pid] = color;
     }
