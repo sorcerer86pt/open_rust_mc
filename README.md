@@ -1,7 +1,7 @@
 # open_rust_mc
 
 [![CI](https://github.com/sorcerer86pt/open_rust_mc/actions/workflows/ci.yml/badge.svg)](https://github.com/sorcerer86pt/open_rust_mc/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/badge/release-v0.5.0-blue)](https://github.com/sorcerer86pt/open_rust_mc/releases/latest)
+[![Latest release](https://img.shields.io/badge/release-v0.6.0-blue)](https://github.com/sorcerer86pt/open_rust_mc/releases/latest)
 [![Tests](https://img.shields.io/badge/cargo_test-441%20passed-brightgreen)](#tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
