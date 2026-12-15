@@ -41,10 +41,7 @@ fn data_dir() -> Option<PathBuf> {
 
 /// CPU reference: total micro σ of `nuc` at `energy` over the same 5
 /// channels the device carries (elastic+fission+capture+inelastic+n2n).
-fn cpu_total_5ch(
-    nuc: &open_rust_mc::transport::xs_provider::NuclideKernels,
-    energy: f64,
-) -> f64 {
+fn cpu_total_5ch(nuc: &open_rust_mc::transport::xs_provider::NuclideKernels, energy: f64) -> f64 {
     let chans: [&Option<ReactionKernel>; 5] = [
         &nuc.elastic,
         &nuc.fission,
@@ -154,8 +151,6 @@ fn cubecl_ce_total_xs_matches_cpu() {
         }
     }
 
-    eprintln!(
-        "CE XS A/B: {n_checked} (nuclide,E) points checked, worst rel err = {worst_rel:.2e}"
-    );
+    eprintln!("CE XS A/B: {n_checked} (nuclide,E) points checked, worst rel err = {worst_rel:.2e}");
     assert!(n_checked > 100, "too few points actually compared");
 }

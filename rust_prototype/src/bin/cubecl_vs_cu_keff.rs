@@ -30,15 +30,13 @@ mod cuda_main {
     use std::time::Instant;
 
     use open_rust_mc::geometry::cell::{self, Cell, CellFill, CellId, Region};
+    use open_rust_mc::geometry::flat::build_host_tables;
     use open_rust_mc::geometry::lattice::RectLattice;
     use open_rust_mc::geometry::surface::BoundaryCondition;
     use open_rust_mc::geometry::universe::{Universe, UniverseId};
     use open_rust_mc::geometry::{Aabb, Geometry, Vec3};
-    use open_rust_mc::geometry::flat::build_host_tables;
     use open_rust_mc::gpu_recursive::{ConstXs as CuConstXs, GpuRecursiveContext};
-    use open_rust_mc::gpu_transport_cubecl::{
-        self as cc, ConstXs as CcConstXs,
-    };
+    use open_rust_mc::gpu_transport_cubecl::{self as cc, ConstXs as CcConstXs};
     use rust_mc_sim::Pcg64;
 
     /// Same 2×2 reflective lattice as `gpu_const_xs_keff`: a fissile pin
@@ -54,8 +52,9 @@ mod cuda_main {
         let cells = vec![
             Cell::new(CellId(0), cell::inside(0), CellFill::Material(0)),
             Cell::new(CellId(1), cell::outside(0), CellFill::Material(1)),
-            Cell::new(CellId(2), outer_box.inside.clone(), CellFill::Lattice(0))
-                .with_aabb(Aabb::new(Vec3::new(-1.0, -1.0, -10.0), Vec3::new(1.0, 1.0, 10.0))),
+            Cell::new(CellId(2), outer_box.inside.clone(), CellFill::Lattice(0)).with_aabb(
+                Aabb::new(Vec3::new(-1.0, -1.0, -10.0), Vec3::new(1.0, 1.0, 10.0)),
+            ),
             Cell::new(
                 CellId(3),
                 Region::Complement(Box::new(outer_box.inside)),
@@ -81,12 +80,32 @@ mod cuda_main {
 
         // Synthetic constant XS — identical for both backends.
         let cu_mats = vec![
-            CuConstXs { sigma_t: 1.0, sigma_a: 0.5, sigma_f: 0.4, nu_bar: 2.0 },
-            CuConstXs { sigma_t: 0.5, sigma_a: 0.0, sigma_f: 0.0, nu_bar: 0.0 },
+            CuConstXs {
+                sigma_t: 1.0,
+                sigma_a: 0.5,
+                sigma_f: 0.4,
+                nu_bar: 2.0,
+            },
+            CuConstXs {
+                sigma_t: 0.5,
+                sigma_a: 0.0,
+                sigma_f: 0.0,
+                nu_bar: 0.0,
+            },
         ];
         let cc_mats = vec![
-            CcConstXs { sigma_t: 1.0, sigma_a: 0.5, sigma_f: 0.4, nu_bar: 2.0 },
-            CcConstXs { sigma_t: 0.5, sigma_a: 0.0, sigma_f: 0.0, nu_bar: 0.0 },
+            CcConstXs {
+                sigma_t: 1.0,
+                sigma_a: 0.5,
+                sigma_f: 0.4,
+                nu_bar: 2.0,
+            },
+            CcConstXs {
+                sigma_t: 0.5,
+                sigma_a: 0.0,
+                sigma_f: 0.0,
+                nu_bar: 0.0,
+            },
         ];
 
         let limits = open_rust_mc::transport::sim_limits::SimLimits::default();
@@ -117,7 +136,14 @@ mod cuda_main {
         let ctx = GpuRecursiveContext::build(&geom, n).expect("gpu ctx");
         let t = Instant::now();
         let cu = ctx
-            .const_xs_transport(&positions, &directions, &seeds, &cu_mats, max_events, fis_capacity)
+            .const_xs_transport(
+                &positions,
+                &directions,
+                &seeds,
+                &cu_mats,
+                max_events,
+                fis_capacity,
+            )
             .expect("legacy .cu transport");
         let cu_ms = t.elapsed().as_secs_f64() * 1000.0;
         let k_cu = cu.n_fissions as f64 / n as f64;
@@ -128,19 +154,50 @@ mod cuda_main {
         let device = cubecl::cuda::CudaDevice::default();
         let t = Instant::now();
         let ccb = cc::const_xs_transport::<cubecl::cuda::CudaRuntime>(
-            &device, &packed, &positions, &directions, &seeds, max_events as u32, fis_capacity,
+            &device,
+            &packed,
+            &positions,
+            &directions,
+            &seeds,
+            max_events as u32,
+            fis_capacity,
         )
         .expect("cubecl transport");
         let cc_ms = t.elapsed().as_secs_f64() * 1000.0;
         let k_cc = ccb.n_fissions as f64 / n as f64;
 
-        let row = |label: &str, b: &str, coll: u64, abs: u64, fis: u64, leak: u64, k: f64, ms: f64| {
+        let row = |label: &str,
+                   b: &str,
+                   coll: u64,
+                   abs: u64,
+                   fis: u64,
+                   leak: u64,
+                   k: f64,
+                   ms: f64| {
             println!(
                 "  {label:<12} [{b}]  coll={coll:>9} abs={abs:>9} fis={fis:>9} leak={leak:>7}  k={k:.5}  {ms:.0} ms"
             );
         };
-        row("legacy .cu", "CUDA", cu.n_collisions, cu.n_absorptions, cu.n_fissions, cu.n_leakage, k_cu, cu_ms);
-        row("CubeCL", "CUDA", ccb.n_collisions, ccb.n_absorptions, ccb.n_fissions, ccb.n_leakage, k_cc, cc_ms);
+        row(
+            "legacy .cu",
+            "CUDA",
+            cu.n_collisions,
+            cu.n_absorptions,
+            cu.n_fissions,
+            cu.n_leakage,
+            k_cu,
+            cu_ms,
+        );
+        row(
+            "CubeCL",
+            "CUDA",
+            ccb.n_collisions,
+            ccb.n_absorptions,
+            ccb.n_fissions,
+            ccb.n_leakage,
+            k_cc,
+            cc_ms,
+        );
 
         let dk_pcm = (k_cu - k_cc).abs() * 1e5;
         // 1σ on k ≈ sqrt(fissions)/n; a few-σ envelope is the gate.

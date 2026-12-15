@@ -127,6 +127,8 @@ fn cubecl_ce_fission_matches_cpu() {
         }
     }
 
-    eprintln!("fission χ A/B: {checked} (nuclide,E) means checked, worst rel Δmean = {worst_rel:.3e}");
+    eprintln!(
+        "fission χ A/B: {checked} (nuclide,E) means checked, worst rel Δmean = {worst_rel:.3e}"
+    );
     assert!(checked > 5, "too few fission comparisons");
 }

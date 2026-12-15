@@ -59,7 +59,6 @@ pub fn device_nvrtc_arch(ctx: &Arc<CudaContext>) -> Result<String, Box<dyn std::
     Ok(format!("sm_{major}{minor}"))
 }
 
-
 // ── Device-side handles ─────────────────────────────────────────────
 
 pub struct GpuRecursiveContext {
@@ -2993,9 +2992,9 @@ impl GpuRecursiveContext {
 #[cfg(test)]
 mod raycast_tests {
     use super::*;
-    use crate::geometry::{CellId, Vec3};
     use crate::geometry::cell::{Cell, CellFill, inside, intersect_all, outside};
     use crate::geometry::surface::{BoundaryCondition, Surface};
+    use crate::geometry::{CellId, Vec3};
 
     /// Background colour the kernel paints for pixel-row `py` of `h`
     /// (must match `geom_recursive_raycast.cu`).

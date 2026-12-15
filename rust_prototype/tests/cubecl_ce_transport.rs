@@ -13,12 +13,12 @@
 
 use std::path::PathBuf;
 
-use open_rust_mc::gpu_ce_cubecl as ce;
 use open_rust_mc::geometry::cell::{self, Cell, CellFill, CellId};
 use open_rust_mc::geometry::flat::build_host_tables;
 use open_rust_mc::geometry::surface::{BoundaryCondition, Surface};
 use open_rust_mc::geometry::universe::{Universe, UniverseId};
 use open_rust_mc::geometry::{Geometry, Vec3};
+use open_rust_mc::gpu_ce_cubecl as ce;
 use open_rust_mc::transport::material_resolve;
 use open_rust_mc::transport::nuclides::NuclideLibrary;
 use open_rust_mc::transport::rng::Rng;
@@ -98,7 +98,8 @@ fn cubecl_ce_transport_runs() {
             .map(|n| (n.xs_kernel_idx, n.atom_density))
             .collect(),
     }];
-    let scene = ce::pack_ce_full(&tables, &geom, &ce_nucs, &ang, &fis, &mats).expect("pack_ce_full");
+    let scene =
+        ce::pack_ce_full(&tables, &geom, &ce_nucs, &ang, &fis, &mats).expect("pack_ce_full");
     let mat_kt = vec![294.0 * 8.617333262e-5];
 
     // Source: isotropic at origin, fission-spectrum-ish 2 MeV.
@@ -120,7 +121,15 @@ fn cubecl_ce_transport_runs() {
     let device = cubecl::cuda::CudaDevice::default();
     let cegen = match std::panic::catch_unwind(|| {
         ce::ce_generation::<cubecl::cuda::CudaRuntime>(
-            &device, &scene, &mat_kt, &pos, &dir, &e, &seeds, 10_000, n * 4,
+            &device,
+            &scene,
+            &mat_kt,
+            &pos,
+            &dir,
+            &e,
+            &seeds,
+            10_000,
+            n * 4,
         )
     }) {
         Ok(g) => g,
@@ -138,7 +147,12 @@ fn cubecl_ce_transport_runs() {
     };
     eprintln!(
         "CE cegen: coll={} leak={} cap={} fissions={} k1gen={:.4} mean_fis_E={:.3e} eV (bank {})",
-        cegen.n_collisions, cegen.n_leak, cegen.n_capture, cegen.n_fissions, k, mean_fe,
+        cegen.n_collisions,
+        cegen.n_leak,
+        cegen.n_capture,
+        cegen.n_fissions,
+        k,
+        mean_fe,
         cegen.fission_energies.len()
     );
 

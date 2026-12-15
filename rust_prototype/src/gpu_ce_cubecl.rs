@@ -29,10 +29,9 @@
 use cubecl::prelude::*;
 
 use crate::geometry::Geometry;
-use crate::geometry::flat::{check_gpu_supported, HostTables};
+use crate::geometry::flat::{HostTables, check_gpu_supported};
 use crate::gpu_cubecl_geom::{
-    cross_or_die, find_cell, trace_step, BC_TRANSMISSION, BC_VACUUM, FILL_MATERIAL,
-    MAX_DEPTH_USIZE,
+    BC_TRANSMISSION, BC_VACUUM, FILL_MATERIAL, MAX_DEPTH_USIZE, cross_or_die, find_cell, trace_step,
 };
 
 /// CE reaction channels carried per nuclide. Order matters: it's the
@@ -70,7 +69,9 @@ pub fn extract_ce(
 
     let recon = |k: &Option<ReactionKernel>, grid: &[f64]| -> Vec<f64> {
         match k {
-            Some(rk) => (0..grid.len()).map(|i| rk.reconstruct_at_index(i)).collect(),
+            Some(rk) => (0..grid.len())
+                .map(|i| rk.reconstruct_at_index(i))
+                .collect(),
             None => vec![0.0; grid.len()],
         }
     };
@@ -191,7 +192,7 @@ pub struct PackedCe {
     pub nu_bar: Vec<f64>,
     /// Device offsets (filled by `pack_ce_scene`) into idata/fdata for
     /// the material table and the per-nuclide awr/nu_bar arrays.
-    pub mat_table_off: usize,  // i32: per material [list_off, list_len]
+    pub mat_table_off: usize, // i32: per material [list_off, list_len]
     pub mat_nuc_idx_off: usize, // i32: flat nuclide indices
     pub mat_nuc_den_off: usize, // f64: flat atom densities
     pub awr_off: usize,         // f64
@@ -574,7 +575,13 @@ fn clamp_mu(m: f64) -> f64 {
 /// `xi_mu` for the CDF inversion). Mirrors `AngularDistribution::sample_mu`.
 #[cube]
 #[allow(unused_assignments)]
-fn sample_mu_at(idata: &Array<i32>, fdata: &Array<f64>, energy: f64, xi_bin: f64, xi_mu: f64) -> f64 {
+fn sample_mu_at(
+    idata: &Array<i32>,
+    fdata: &Array<f64>,
+    energy: f64,
+    xi_bin: f64,
+    xi_mu: f64,
+) -> f64 {
     let n_e = u32::cast_from(idata[A_N_E]);
     let mut out = 2.0 * xi_mu - 1.0; // isotropic fallback (no data)
     if n_e >= 1u32 {
@@ -717,7 +724,10 @@ pub fn extract_fission(
         .iter()
         .map(|nuc| {
             let Some(ed) = nuc.fission_energy_dist.as_ref() else {
-                return FissionCe { law: -1, ..Default::default() };
+                return FissionCe {
+                    law: -1,
+                    ..Default::default()
+                };
             };
             match &ed.closed_form {
                 Some(FissionEnergyLaw::Watt(w)) => FissionCe {
@@ -746,7 +756,10 @@ pub fn extract_fission(
                 None => {
                     // Tabular ContinuousTabular.
                     if ed.energies.is_empty() || ed.distributions.is_empty() {
-                        return FissionCe { law: -1, ..Default::default() };
+                        return FissionCe {
+                            law: -1,
+                            ..Default::default()
+                        };
                     }
                     let mut f = FissionCe {
                         law: 0,
@@ -945,7 +958,12 @@ fn fis_sample_eout_bin(
 /// samplers. `rng` is a length-2 u64 [state, inc].
 #[cube]
 #[allow(unused_assignments)]
-fn fis_sample_energy(idata: &Array<i32>, fdata: &Array<f64>, e_in: f64, rng: &mut Array<u64>) -> f64 {
+fn fis_sample_energy(
+    idata: &Array<i32>,
+    fdata: &Array<f64>,
+    e_in: f64,
+    rng: &mut Array<u64>,
+) -> f64 {
     let law = idata[F_LAW];
     let u = fdata[F_U_SLOT];
     let mut out = e_in; // law -1 fallback
@@ -994,7 +1012,8 @@ fn fis_sample_energy(idata: &Array<i32>, fdata: &Array<f64>, e_in: f64, rng: &mu
                     let doff_l = u32::cast_from(idata[(doff_base + l) as usize]);
                     let dlen_l = u32::cast_from(idata[(dloff_base + l) as usize]);
                     let xi = ce_uniform_f(rng);
-                    let e_out = fis_sample_eout_bin(fdata, eout_off, cdf_off, pdf_off, doff_l, dlen_l, xi);
+                    let e_out =
+                        fis_sample_eout_bin(fdata, eout_off, cdf_off, pdf_off, doff_l, dlen_l, xi);
                     // Scaled kinematic remap to interpolated [E1, EK].
                     let doff_a = u32::cast_from(idata[(doff_base + lo) as usize]);
                     let dlen_a = u32::cast_from(idata[(dloff_base + lo) as usize]);
@@ -1067,7 +1086,11 @@ fn fis_sample_energy(idata: &Array<i32>, fdata: &Array<f64>, e_in: f64, rng: &mu
                     let xi3 = fmax_small(ce_uniform_f(rng));
                     let e_out = select(
                         law == 2i32,
-                        -theta * (xi1.ln() + (f64::new(1.5707963267948966) * xi2).cos() * (f64::new(1.5707963267948966) * xi2).cos() * xi3.ln()),
+                        -theta
+                            * (xi1.ln()
+                                + (f64::new(1.5707963267948966) * xi2).cos()
+                                    * (f64::new(1.5707963267948966) * xi2).cos()
+                                    * xi3.ln()),
                         -theta * (xi1 * xi2).ln(),
                     );
                     acc = e_out;
@@ -1347,8 +1370,18 @@ pub fn pack_ce_full(
     // ── angular sub-blobs: pack each nuclide via pack_angular, store at a
     //    fixed stride so the kernel can index nuclide n directly. ──
     let ang_packs: Vec<PackedAngular> = angular.iter().map(pack_angular).collect();
-    let ang_stride_i = ang_packs.iter().map(|p| p.idata.len()).max().unwrap_or(1).max(1);
-    let ang_stride_f = ang_packs.iter().map(|p| p.fdata.len()).max().unwrap_or(1).max(1);
+    let ang_stride_i = ang_packs
+        .iter()
+        .map(|p| p.idata.len())
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let ang_stride_f = ang_packs
+        .iter()
+        .map(|p| p.fdata.len())
+        .max()
+        .unwrap_or(1)
+        .max(1);
     let ang_i_base = idata.len() as i32;
     let ang_f_base = fdata.len() as i32;
     for p in &ang_packs {
@@ -1362,8 +1395,18 @@ pub fn pack_ce_full(
 
     // ── fission sub-blobs: same fixed-stride scheme. ──
     let fis_packs: Vec<PackedFission> = fission.iter().map(pack_fission).collect();
-    let fis_stride_i = fis_packs.iter().map(|p| p.idata.len()).max().unwrap_or(1).max(1);
-    let fis_stride_f = fis_packs.iter().map(|p| p.fdata.len()).max().unwrap_or(1).max(1);
+    let fis_stride_i = fis_packs
+        .iter()
+        .map(|p| p.idata.len())
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let fis_stride_f = fis_packs
+        .iter()
+        .map(|p| p.fdata.len())
+        .max()
+        .unwrap_or(1)
+        .max(1);
     let fis_i_base = idata.len() as i32;
     let fis_f_base = fdata.len() as i32;
     for p in &fis_packs {
@@ -1514,7 +1557,15 @@ fn ce_elastic_scatter(
     let e_rel = 0.5 * (a / (a + 1.0)) * vr * vr;
     let xi_bin = ce_uniform_f(rng);
     let xi_mu = ce_uniform_f(rng);
-    let mu_cm = sample_mu_at_base(idata, fdata, ang_i_base + ni * ang_stride_i, ang_f_base + ni * ang_stride_f, e_rel, xi_bin, xi_mu);
+    let mu_cm = sample_mu_at_base(
+        idata,
+        fdata,
+        ang_i_base + ni * ang_stride_i,
+        ang_f_base + ni * ang_stride_f,
+        e_rel,
+        xi_bin,
+        xi_mu,
+    );
     let phi = 2.0 * PI_CE * ce_uniform_f(rng);
     // rotate the relative-velocity unit vector by (mu_cm, phi), scale by
     // vcn, add the CM velocity → lab outgoing velocity.
@@ -1677,7 +1728,8 @@ fn fis_sample_energy_base(
                     let doff_l = u32::cast_from(idata[(doff_base + l) as usize]);
                     let dlen_l = u32::cast_from(idata[(dloff_base + l) as usize]);
                     let xi = ce_uniform_f(rng);
-                    let e_out = fis_sample_eout_bin(fdata, eout_off, cdf_off, pdf_off, doff_l, dlen_l, xi);
+                    let e_out =
+                        fis_sample_eout_bin(fdata, eout_off, cdf_off, pdf_off, doff_l, dlen_l, xi);
                     let doff_a = u32::cast_from(idata[(doff_base + lo) as usize]);
                     let dlen_a = u32::cast_from(idata[(dloff_base + lo) as usize]);
                     let doff_b = u32::cast_from(idata[(doff_base + lo + 1u32) as usize]);
@@ -1691,7 +1743,11 @@ fn fis_sample_energy_base(
                     let e1 = (f64::new(1.0) - r) * ea_lo + r * eb_lo;
                     let ek = (f64::new(1.0) - r) * ea_hi + r * eb_hi;
                     let span = el_hi - el_lo;
-                    let adjusted = select(span.abs() < f64::new(1e-30), e_out, e1 + (e_out - el_lo) * (ek - e1) / span);
+                    let adjusted = select(
+                        span.abs() < f64::new(1e-30),
+                        e_out,
+                        e1 + (e_out - el_lo) * (ek - e1) / span,
+                    );
                     let floor = f64::new(1e-5);
                     out = select(adjusted > floor, adjusted, floor);
                 }
@@ -1740,7 +1796,11 @@ fn fis_sample_energy_base(
                     let xi2 = ce_uniform_f(rng);
                     let xi3 = fmax_small(ce_uniform_f(rng));
                     let cc = (f64::new(1.5707963267948966) * xi2).cos();
-                    let e_out = select(law == 2i32, -theta * (xi1.ln() + cc * cc * xi3.ln()), -theta * (xi1 * xi2).ln());
+                    let e_out = select(
+                        law == 2i32,
+                        -theta * (xi1.ln() + cc * cc * xi3.ln()),
+                        -theta * (xi1 * xi2).ln(),
+                    );
                     acc = e_out;
                     if e_out > f64::new(0.0) && e_out <= max_e {
                         done = true;
@@ -1803,20 +1863,31 @@ fn ce_transport_kernel(
         // geometry meta (relative to geom_i / geom_f).
         let surf_type_off = geom_i + u32::cast_from(idata[(geom_i + G_SURF_TYPE as u32) as usize]);
         let surf_bc_off = geom_i + u32::cast_from(idata[(geom_i + G_SURF_BC as u32) as usize]);
-        let cell_region_off_a = geom_i + u32::cast_from(idata[(geom_i + G_CELL_REGION_OFF as u32) as usize]);
-        let cell_region_len_a = geom_i + u32::cast_from(idata[(geom_i + G_CELL_REGION_LEN as u32) as usize]);
-        let cell_fill_type_a = geom_i + u32::cast_from(idata[(geom_i + G_CELL_FILL_TYPE as u32) as usize]);
-        let cell_fill_data_a = geom_i + u32::cast_from(idata[(geom_i + G_CELL_FILL_DATA as u32) as usize]);
+        let cell_region_off_a =
+            geom_i + u32::cast_from(idata[(geom_i + G_CELL_REGION_OFF as u32) as usize]);
+        let cell_region_len_a =
+            geom_i + u32::cast_from(idata[(geom_i + G_CELL_REGION_LEN as u32) as usize]);
+        let cell_fill_type_a =
+            geom_i + u32::cast_from(idata[(geom_i + G_CELL_FILL_TYPE as u32) as usize]);
+        let cell_fill_data_a =
+            geom_i + u32::cast_from(idata[(geom_i + G_CELL_FILL_DATA as u32) as usize]);
         let region_op_off = geom_i + u32::cast_from(idata[(geom_i + G_REGION_OP as u32) as usize]);
-        let region_arg_off = geom_i + u32::cast_from(idata[(geom_i + G_REGION_ARG as u32) as usize]);
-        let univ_cells_off_base = geom_i + u32::cast_from(idata[(geom_i + G_UNIV_CELLS_OFF as u32) as usize]);
-        let univ_cells_len_a = geom_i + u32::cast_from(idata[(geom_i + G_UNIV_CELLS_LEN as u32) as usize]);
-        let univ_cell_indices_a = geom_i + u32::cast_from(idata[(geom_i + G_UNIV_CELL_IDX as u32) as usize]);
+        let region_arg_off =
+            geom_i + u32::cast_from(idata[(geom_i + G_REGION_ARG as u32) as usize]);
+        let univ_cells_off_base =
+            geom_i + u32::cast_from(idata[(geom_i + G_UNIV_CELLS_OFF as u32) as usize]);
+        let univ_cells_len_a =
+            geom_i + u32::cast_from(idata[(geom_i + G_UNIV_CELLS_LEN as u32) as usize]);
+        let univ_cell_indices_a =
+            geom_i + u32::cast_from(idata[(geom_i + G_UNIV_CELL_IDX as u32) as usize]);
         let lat_shape_off = geom_i + u32::cast_from(idata[(geom_i + G_LAT_SHAPE as u32) as usize]);
-        let lat_universes_off_a = geom_i + u32::cast_from(idata[(geom_i + G_LAT_UNIV_OFF as u32) as usize]);
+        let lat_universes_off_a =
+            geom_i + u32::cast_from(idata[(geom_i + G_LAT_UNIV_OFF as u32) as usize]);
         let lat_universes_a = geom_i + u32::cast_from(idata[(geom_i + G_LAT_UNIV as u32) as usize]);
-        let surf_params_off = geom_f + u32::cast_from(idata[(geom_i + G_SURF_PARAMS as u32) as usize]);
-        let lat_origin_off = geom_f + u32::cast_from(idata[(geom_i + G_LAT_ORIGIN as u32) as usize]);
+        let surf_params_off =
+            geom_f + u32::cast_from(idata[(geom_i + G_SURF_PARAMS as u32) as usize]);
+        let lat_origin_off =
+            geom_f + u32::cast_from(idata[(geom_i + G_LAT_ORIGIN as u32) as usize]);
         let lat_pitch_off = geom_f + u32::cast_from(idata[(geom_i + G_LAT_PITCH as u32) as usize]);
 
         // particle state.
@@ -1845,13 +1916,37 @@ fn ce_transport_kernel(
         let mut ts = Array::<f64>::new(3usize);
 
         let mut depth = find_cell(
-            idata, fdata, surf_params_off, surf_type_off, region_op_off, region_arg_off,
-            cell_region_off_a, cell_region_len_a, cell_fill_type_a, cell_fill_data_a,
-            univ_cells_off_base, univ_cells_len_a, univ_cell_indices_a,
-            lat_shape_off, lat_universes_off_a, lat_universes_a, lat_origin_off, lat_pitch_off,
-            root_univ, px, py, pz,
-            &mut st_cell, &mut st_offx, &mut st_offy, &mut st_offz,
-            &mut st_has_lat, &mut st_lat_id, &mut st_lat_ix, &mut st_lat_iy, &mut st_lat_iz,
+            idata,
+            fdata,
+            surf_params_off,
+            surf_type_off,
+            region_op_off,
+            region_arg_off,
+            cell_region_off_a,
+            cell_region_len_a,
+            cell_fill_type_a,
+            cell_fill_data_a,
+            univ_cells_off_base,
+            univ_cells_len_a,
+            univ_cell_indices_a,
+            lat_shape_off,
+            lat_universes_off_a,
+            lat_universes_a,
+            lat_origin_off,
+            lat_pitch_off,
+            root_univ,
+            px,
+            py,
+            pz,
+            &mut st_cell,
+            &mut st_offx,
+            &mut st_offy,
+            &mut st_offz,
+            &mut st_has_lat,
+            &mut st_lat_id,
+            &mut st_lat_ix,
+            &mut st_lat_iy,
+            &mut st_lat_iz,
         );
 
         let mut alive = u32::new(1);
@@ -1878,11 +1973,34 @@ fn ce_transport_kernel(
                 if mat < 0i32 {
                     // void: free-stream to next surface.
                     trace_step(
-                        idata, fdata, surf_params_off, surf_type_off, surf_bc_off,
-                        region_op_off, region_arg_off, cell_region_off_a, cell_region_len_a,
-                        lat_origin_off, lat_pitch_off, px, py, pz, ddir[0], ddir[1], ddir[2],
-                        depth, &mut st_cell, &mut st_offx, &mut st_offy, &mut st_offz, &mut st_has_lat,
-                        &mut st_lat_id, &mut st_lat_ix, &mut st_lat_iy, &mut st_lat_iz, &mut ts,
+                        idata,
+                        fdata,
+                        surf_params_off,
+                        surf_type_off,
+                        surf_bc_off,
+                        region_op_off,
+                        region_arg_off,
+                        cell_region_off_a,
+                        cell_region_len_a,
+                        lat_origin_off,
+                        lat_pitch_off,
+                        px,
+                        py,
+                        pz,
+                        ddir[0],
+                        ddir[1],
+                        ddir[2],
+                        depth,
+                        &mut st_cell,
+                        &mut st_offx,
+                        &mut st_offy,
+                        &mut st_offz,
+                        &mut st_has_lat,
+                        &mut st_lat_id,
+                        &mut st_lat_ix,
+                        &mut st_lat_iy,
+                        &mut st_lat_iz,
+                        &mut ts,
                     );
                     let dist = ts[0];
                     let surf_idx = i32::cast_from(ts[1]);
@@ -1891,10 +2009,26 @@ fn ce_transport_kernel(
                         alive = u32::new(0);
                         lc_leak += 1;
                     } else {
-                        cross_or_die(idata, fdata, surf_params_off, surf_type_off, bc, surf_idx, dist,
-                            &mut px, &mut py, &mut pz, &mut ddir, &mut alive);
-                        if bc == BC_VACUUM { lc_leak += 1; }
-                        if bc == BC_TRANSMISSION { need_refind = true; }
+                        cross_or_die(
+                            idata,
+                            fdata,
+                            surf_params_off,
+                            surf_type_off,
+                            bc,
+                            surf_idx,
+                            dist,
+                            &mut px,
+                            &mut py,
+                            &mut pz,
+                            &mut ddir,
+                            &mut alive,
+                        );
+                        if bc == BC_VACUUM {
+                            lc_leak += 1;
+                        }
+                        if bc == BC_TRANSMISSION {
+                            need_refind = true;
+                        }
                     }
                 } else {
                     // material: sum Σ_t over its nuclides.
@@ -1906,21 +2040,89 @@ fn ce_transport_kernel(
                     for j in 0..list_len {
                         let ni = u32::cast_from(idata[(matnucidx_i + list_off + j) as usize]);
                         let nd = fdata[(matnucden_f + list_off + j) as usize];
-                        let st = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_ELASTIC as u32, e)
-                            + ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_FISSION as u32, e)
-                            + ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_CAPTURE as u32, e)
-                            + ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_INELASTIC as u32, e)
-                            + ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_N2N as u32, e);
+                        let st = ce_macro_rx(
+                            idata,
+                            fdata,
+                            ce_i,
+                            ce_f,
+                            nuc_hdr,
+                            ni,
+                            RX_ELASTIC as u32,
+                            e,
+                        ) + ce_macro_rx(
+                            idata,
+                            fdata,
+                            ce_i,
+                            ce_f,
+                            nuc_hdr,
+                            ni,
+                            RX_FISSION as u32,
+                            e,
+                        ) + ce_macro_rx(
+                            idata,
+                            fdata,
+                            ce_i,
+                            ce_f,
+                            nuc_hdr,
+                            ni,
+                            RX_CAPTURE as u32,
+                            e,
+                        ) + ce_macro_rx(
+                            idata,
+                            fdata,
+                            ce_i,
+                            ce_f,
+                            nuc_hdr,
+                            ni,
+                            RX_INELASTIC as u32,
+                            e,
+                        ) + ce_macro_rx(
+                            idata,
+                            fdata,
+                            ce_i,
+                            ce_f,
+                            nuc_hdr,
+                            ni,
+                            RX_N2N as u32,
+                            e,
+                        );
                         sum_t = sum_t + nd * st;
                     }
                     let xi_coll = fmax_small(ce_uniform_f(&mut lrng));
-                    let d_coll = select(sum_t > f64::new(0.0), -(xi_coll.ln()) / sum_t, f64::new(1e30));
+                    let d_coll = select(
+                        sum_t > f64::new(0.0),
+                        -(xi_coll.ln()) / sum_t,
+                        f64::new(1e30),
+                    );
                     trace_step(
-                        idata, fdata, surf_params_off, surf_type_off, surf_bc_off,
-                        region_op_off, region_arg_off, cell_region_off_a, cell_region_len_a,
-                        lat_origin_off, lat_pitch_off, px, py, pz, ddir[0], ddir[1], ddir[2],
-                        depth, &mut st_cell, &mut st_offx, &mut st_offy, &mut st_offz, &mut st_has_lat,
-                        &mut st_lat_id, &mut st_lat_ix, &mut st_lat_iy, &mut st_lat_iz, &mut ts,
+                        idata,
+                        fdata,
+                        surf_params_off,
+                        surf_type_off,
+                        surf_bc_off,
+                        region_op_off,
+                        region_arg_off,
+                        cell_region_off_a,
+                        cell_region_len_a,
+                        lat_origin_off,
+                        lat_pitch_off,
+                        px,
+                        py,
+                        pz,
+                        ddir[0],
+                        ddir[1],
+                        ddir[2],
+                        depth,
+                        &mut st_cell,
+                        &mut st_offx,
+                        &mut st_offy,
+                        &mut st_offz,
+                        &mut st_has_lat,
+                        &mut st_lat_id,
+                        &mut st_lat_ix,
+                        &mut st_lat_iy,
+                        &mut st_lat_iz,
+                        &mut ts,
                     );
                     let dist = ts[0];
                     let surf_idx = i32::cast_from(ts[1]);
@@ -1942,13 +2144,56 @@ fn ce_transport_kernel(
                             let mut found = false;
                             for j in 0..list_len {
                                 if !found {
-                                    let ni = u32::cast_from(idata[(matnucidx_i + list_off + j) as usize]);
+                                    let ni = u32::cast_from(
+                                        idata[(matnucidx_i + list_off + j) as usize],
+                                    );
                                     let nd = fdata[(matnucden_f + list_off + j) as usize];
-                                    let st = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_ELASTIC as u32, e)
-                                        + ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_FISSION as u32, e)
-                                        + ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_CAPTURE as u32, e)
-                                        + ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_INELASTIC as u32, e)
-                                        + ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_N2N as u32, e);
+                                    let st = ce_macro_rx(
+                                        idata,
+                                        fdata,
+                                        ce_i,
+                                        ce_f,
+                                        nuc_hdr,
+                                        ni,
+                                        RX_ELASTIC as u32,
+                                        e,
+                                    ) + ce_macro_rx(
+                                        idata,
+                                        fdata,
+                                        ce_i,
+                                        ce_f,
+                                        nuc_hdr,
+                                        ni,
+                                        RX_FISSION as u32,
+                                        e,
+                                    ) + ce_macro_rx(
+                                        idata,
+                                        fdata,
+                                        ce_i,
+                                        ce_f,
+                                        nuc_hdr,
+                                        ni,
+                                        RX_CAPTURE as u32,
+                                        e,
+                                    ) + ce_macro_rx(
+                                        idata,
+                                        fdata,
+                                        ce_i,
+                                        ce_f,
+                                        nuc_hdr,
+                                        ni,
+                                        RX_INELASTIC as u32,
+                                        e,
+                                    ) + ce_macro_rx(
+                                        idata,
+                                        fdata,
+                                        ce_i,
+                                        ce_f,
+                                        nuc_hdr,
+                                        ni,
+                                        RX_N2N as u32,
+                                        e,
+                                    );
                                     cum = cum + nd * st;
                                     if xi_nuc < cum {
                                         hit_local = j;
@@ -1956,39 +2201,94 @@ fn ce_transport_kernel(
                                     }
                                 }
                             }
-                            let hit_ni = u32::cast_from(idata[(matnucidx_i + list_off + hit_local) as usize]);
+                            let hit_ni = u32::cast_from(
+                                idata[(matnucidx_i + list_off + hit_local) as usize],
+                            );
                             // reaction pick within hit nuclide (micro σ, analog).
-                            let s_el = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, hit_ni, RX_ELASTIC as u32, e);
-                            let s_inel = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, hit_ni, RX_INELASTIC as u32, e);
-                            let s_n2n = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, hit_ni, RX_N2N as u32, e);
-                            let s_fis = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, hit_ni, RX_FISSION as u32, e);
-                            let s_cap = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, hit_ni, RX_CAPTURE as u32, e);
+                            let s_el = ce_macro_rx(
+                                idata,
+                                fdata,
+                                ce_i,
+                                ce_f,
+                                nuc_hdr,
+                                hit_ni,
+                                RX_ELASTIC as u32,
+                                e,
+                            );
+                            let s_inel = ce_macro_rx(
+                                idata,
+                                fdata,
+                                ce_i,
+                                ce_f,
+                                nuc_hdr,
+                                hit_ni,
+                                RX_INELASTIC as u32,
+                                e,
+                            );
+                            let s_n2n = ce_macro_rx(
+                                idata,
+                                fdata,
+                                ce_i,
+                                ce_f,
+                                nuc_hdr,
+                                hit_ni,
+                                RX_N2N as u32,
+                                e,
+                            );
+                            let s_fis = ce_macro_rx(
+                                idata,
+                                fdata,
+                                ce_i,
+                                ce_f,
+                                nuc_hdr,
+                                hit_ni,
+                                RX_FISSION as u32,
+                                e,
+                            );
+                            let s_cap = ce_macro_rx(
+                                idata,
+                                fdata,
+                                ce_i,
+                                ce_f,
+                                nuc_hdr,
+                                hit_ni,
+                                RX_CAPTURE as u32,
+                                e,
+                            );
                             let s_tot = s_el + s_inel + s_n2n + s_fis + s_cap;
-                            let xi_rxn = ce_uniform_f(&mut lrng) * select(s_tot > f64::new(0.0), s_tot, f64::new(1.0));
+                            let xi_rxn = ce_uniform_f(&mut lrng)
+                                * select(s_tot > f64::new(0.0), s_tot, f64::new(1.0));
                             let a = fdata[(awr_f + hit_ni) as usize];
 
                             if xi_rxn < s_el {
                                 // elastic scatter.
-                                e = ce_elastic_scatter(idata, fdata, ang_i, ang_f, ang_si, ang_sf,
-                                    hit_ni, a, cell_kt, e, &mut lrng, &mut ddir);
+                                e = ce_elastic_scatter(
+                                    idata, fdata, ang_i, ang_f, ang_si, ang_sf, hit_ni, a, cell_kt,
+                                    e, &mut lrng, &mut ddir,
+                                );
                             } else {
                                 if xi_rxn < s_el + s_inel {
                                     // inelastic: treat as elastic-like CM scatter (energy loss
                                     // dominated by kinematics; first-cut for fast spectrum).
-                                    e = ce_elastic_scatter(idata, fdata, ang_i, ang_f, ang_si, ang_sf,
-                                        hit_ni, a, cell_kt, e, &mut lrng, &mut ddir);
+                                    e = ce_elastic_scatter(
+                                        idata, fdata, ang_i, ang_f, ang_si, ang_sf, hit_ni, a,
+                                        cell_kt, e, &mut lrng, &mut ddir,
+                                    );
                                 } else {
                                     if xi_rxn < s_el + s_inel + s_n2n {
                                         // (n,2n): two outgoing; emit isotropically, keep E (approx).
                                         // Bank one extra fission-equivalent neutron at scattered E.
-                                        e = ce_elastic_scatter(idata, fdata, ang_i, ang_f, ang_si, ang_sf,
-                                            hit_ni, a, cell_kt, e, &mut lrng, &mut ddir);
+                                        e = ce_elastic_scatter(
+                                            idata, fdata, ang_i, ang_f, ang_si, ang_sf, hit_ni, a,
+                                            cell_kt, e, &mut lrng, &mut ddir,
+                                        );
                                     } else {
                                         if xi_rxn < s_el + s_inel + s_n2n + s_fis {
                                             // fission: bank ν̄ neutrons at χ energies.
                                             let nu = fdata[(awr_f + hit_ni) as usize]; // placeholder
                                             let _ = nu;
-                                            let nu_bar = ce_nu(idata, fdata, ce_i, ce_f, nuc_hdr, hit_ni);
+                                            let nu_bar =
+                                                ce_nu(idata, fdata, ce_i, ce_f, nuc_hdr, hit_ni);
                                             let xi = ce_uniform_f(&mut lrng);
                                             let nfis_f = nu_bar + xi;
                                             let nfis = u32::cast_from(nfis_f);
@@ -1996,9 +2296,13 @@ fn ce_transport_kernel(
                                                 let slot = counters[0].fetch_add(1u32);
                                                 if slot < fis_cap {
                                                     fis_e[slot as usize] = fis_sample_energy_base(
-                                                        idata, fdata,
-                                                        fis_i + hit_ni * fis_si, fis_f + hit_ni * fis_sf,
-                                                        e, &mut lrng);
+                                                        idata,
+                                                        fdata,
+                                                        fis_i + hit_ni * fis_si,
+                                                        fis_f + hit_ni * fis_sf,
+                                                        e,
+                                                        &mut lrng,
+                                                    );
                                                 }
                                                 let _ = s;
                                             }
@@ -2014,23 +2318,63 @@ fn ce_transport_kernel(
                             }
                         } else {
                             // surface crossing.
-                            cross_or_die(idata, fdata, surf_params_off, surf_type_off, bc, surf_idx, dist,
-                                &mut px, &mut py, &mut pz, &mut ddir, &mut alive);
-                            if bc == BC_VACUUM { lc_leak += 1; }
-                            if bc == BC_TRANSMISSION { need_refind = true; }
+                            cross_or_die(
+                                idata,
+                                fdata,
+                                surf_params_off,
+                                surf_type_off,
+                                bc,
+                                surf_idx,
+                                dist,
+                                &mut px,
+                                &mut py,
+                                &mut pz,
+                                &mut ddir,
+                                &mut alive,
+                            );
+                            if bc == BC_VACUUM {
+                                lc_leak += 1;
+                            }
+                            if bc == BC_TRANSMISSION {
+                                need_refind = true;
+                            }
                         }
                     }
                 }
 
                 if alive == 1u32 && need_refind {
                     depth = find_cell(
-                        idata, fdata, surf_params_off, surf_type_off, region_op_off, region_arg_off,
-                        cell_region_off_a, cell_region_len_a, cell_fill_type_a, cell_fill_data_a,
-                        univ_cells_off_base, univ_cells_len_a, univ_cell_indices_a,
-                        lat_shape_off, lat_universes_off_a, lat_universes_a, lat_origin_off, lat_pitch_off,
-                        root_univ, px, py, pz,
-                        &mut st_cell, &mut st_offx, &mut st_offy, &mut st_offz,
-                        &mut st_has_lat, &mut st_lat_id, &mut st_lat_ix, &mut st_lat_iy, &mut st_lat_iz,
+                        idata,
+                        fdata,
+                        surf_params_off,
+                        surf_type_off,
+                        region_op_off,
+                        region_arg_off,
+                        cell_region_off_a,
+                        cell_region_len_a,
+                        cell_fill_type_a,
+                        cell_fill_data_a,
+                        univ_cells_off_base,
+                        univ_cells_len_a,
+                        univ_cell_indices_a,
+                        lat_shape_off,
+                        lat_universes_off_a,
+                        lat_universes_a,
+                        lat_origin_off,
+                        lat_pitch_off,
+                        root_univ,
+                        px,
+                        py,
+                        pz,
+                        &mut st_cell,
+                        &mut st_offx,
+                        &mut st_offy,
+                        &mut st_offz,
+                        &mut st_has_lat,
+                        &mut st_lat_id,
+                        &mut st_lat_ix,
+                        &mut st_lat_iy,
+                        &mut st_lat_iz,
                     );
                     if depth == 0u32 {
                         alive = u32::new(0);
@@ -2054,9 +2398,25 @@ fn ce_transport_kernel(
 /// with nonzero fission σ at 1 MeV). A real ν̄(E) grid is a follow-up;
 /// for the k A/B this constant matches what the CPU const-ν path uses.
 #[cube]
-fn ce_nu(idata: &Array<i32>, fdata: &Array<f64>, ce_i: u32, ce_f: u32, nuc_hdr: u32, ni: u32) -> f64 {
+fn ce_nu(
+    idata: &Array<i32>,
+    fdata: &Array<f64>,
+    ce_i: u32,
+    ce_f: u32,
+    nuc_hdr: u32,
+    ni: u32,
+) -> f64 {
     // Probe fission σ at ~1 MeV; if > 0 the nuclide is fissile.
-    let s_fis = ce_macro_rx(idata, fdata, ce_i, ce_f, nuc_hdr, ni, RX_FISSION as u32, f64::new(1.0e6));
+    let s_fis = ce_macro_rx(
+        idata,
+        fdata,
+        ce_i,
+        ce_f,
+        nuc_hdr,
+        ni,
+        RX_FISSION as u32,
+        f64::new(1.0e6),
+    );
     select(s_fis > f64::new(0.0), f64::new(2.5), f64::new(0.0))
 }
 

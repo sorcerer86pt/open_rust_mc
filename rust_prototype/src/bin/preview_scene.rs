@@ -1499,10 +1499,16 @@ fn render_cubecl_to_png(args: &Args, out: &Path) {
     // u32 0xRRGGBB → RGB8 and write PNG.
     let rgb: Vec<[u8; 3]> = pixels
         .iter()
-        .map(|&c| [((c >> 16) & 0xff) as u8, ((c >> 8) & 0xff) as u8, (c & 0xff) as u8])
+        .map(|&c| {
+            [
+                ((c >> 16) & 0xff) as u8,
+                ((c >> 8) & 0xff) as u8,
+                (c & 0xff) as u8,
+            ]
+        })
         .collect();
-    let file = std::fs::File::create(out)
-        .unwrap_or_else(|e| panic!("create {}: {e}", out.display()));
+    let file =
+        std::fs::File::create(out).unwrap_or_else(|e| panic!("create {}: {e}", out.display()));
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);

@@ -90,7 +90,8 @@ pub(crate) fn surf_eval(
                                 out = dx * dx + dz * dz - fdata[p + 2] * fdata[p + 2];
                             } else {
                                 if t == SURF_PLANE_GENERAL {
-                                    out = fdata[p] * x + fdata[p + 1] * y + fdata[p + 2] * z - fdata[p + 3];
+                                    out = fdata[p] * x + fdata[p + 1] * y + fdata[p + 2] * z
+                                        - fdata[p + 3];
                                 }
                             }
                         }
@@ -113,7 +114,20 @@ pub(crate) fn dist_plane(p: f64, d: f64, x0: f64, big: f64, tol: f64) -> f64 {
 }
 
 #[cube]
-pub(crate) fn dist_sphere(px: f64, py: f64, pz: f64, dx: f64, dy: f64, dz: f64, cx: f64, cy: f64, cz: f64, r: f64, big: f64, tol: f64) -> f64 {
+pub(crate) fn dist_sphere(
+    px: f64,
+    py: f64,
+    pz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    r: f64,
+    big: f64,
+    tol: f64,
+) -> f64 {
     let rx = px - cx;
     let ry = py - cy;
     let rz = pz - cz;
@@ -133,7 +147,17 @@ pub(crate) fn dist_sphere(px: f64, py: f64, pz: f64, dx: f64, dy: f64, dz: f64, 
 }
 
 #[cube]
-pub(crate) fn dist_cyl(p1: f64, p2: f64, d1: f64, d2: f64, c1: f64, c2: f64, r: f64, big: f64, tol: f64) -> f64 {
+pub(crate) fn dist_cyl(
+    p1: f64,
+    p2: f64,
+    d1: f64,
+    d2: f64,
+    c1: f64,
+    c2: f64,
+    r: f64,
+    big: f64,
+    tol: f64,
+) -> f64 {
     let r1 = p1 - c1;
     let r2 = p2 - c2;
     let a = d1 * d1 + d2 * d2;
@@ -184,21 +208,69 @@ pub(crate) fn surf_dist(
                 out = dist_plane(pz, dz, fdata[p], big, tol);
             } else {
                 if t == SURF_SPHERE {
-                    out = dist_sphere(px, py, pz, dx, dy, dz, fdata[p], fdata[p + 1], fdata[p + 2], fdata[p + 3], big, tol);
+                    out = dist_sphere(
+                        px,
+                        py,
+                        pz,
+                        dx,
+                        dy,
+                        dz,
+                        fdata[p],
+                        fdata[p + 1],
+                        fdata[p + 2],
+                        fdata[p + 3],
+                        big,
+                        tol,
+                    );
                 } else {
                     if t == SURF_CYL_Z {
-                        out = dist_cyl(px, py, dx, dy, fdata[p], fdata[p + 1], fdata[p + 2], big, tol);
+                        out = dist_cyl(
+                            px,
+                            py,
+                            dx,
+                            dy,
+                            fdata[p],
+                            fdata[p + 1],
+                            fdata[p + 2],
+                            big,
+                            tol,
+                        );
                     } else {
                         if t == SURF_CYL_X {
-                            out = dist_cyl(py, pz, dy, dz, fdata[p], fdata[p + 1], fdata[p + 2], big, tol);
+                            out = dist_cyl(
+                                py,
+                                pz,
+                                dy,
+                                dz,
+                                fdata[p],
+                                fdata[p + 1],
+                                fdata[p + 2],
+                                big,
+                                tol,
+                            );
                         } else {
                             if t == SURF_CYL_Y {
-                                out = dist_cyl(px, pz, dx, dz, fdata[p], fdata[p + 1], fdata[p + 2], big, tol);
+                                out = dist_cyl(
+                                    px,
+                                    pz,
+                                    dx,
+                                    dz,
+                                    fdata[p],
+                                    fdata[p + 1],
+                                    fdata[p + 2],
+                                    big,
+                                    tol,
+                                );
                             } else {
                                 if t == SURF_PLANE_GENERAL {
-                                    let denom = fdata[p] * dx + fdata[p + 1] * dy + fdata[p + 2] * dz;
+                                    let denom =
+                                        fdata[p] * dx + fdata[p + 1] * dy + fdata[p + 2] * dz;
                                     if denom.abs() > f64::new(1e-300) {
-                                        let tv = (fdata[p + 3] - (fdata[p] * px + fdata[p + 1] * py + fdata[p + 2] * pz)) / denom;
+                                        let tv = (fdata[p + 3]
+                                            - (fdata[p] * px
+                                                + fdata[p + 1] * py
+                                                + fdata[p + 2] * pz))
+                                            / denom;
                                         out = select(tv > tol, tv, big);
                                     }
                                 }
@@ -234,12 +306,30 @@ pub(crate) fn cell_contains(
         let op = idata[(region_op_off + r_off + i) as usize];
         let arg = idata[(region_arg_off + r_off + i) as usize];
         if op == REGION_HALFSPACE_POS {
-            let v = surf_eval(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(arg), x, y, z);
+            let v = surf_eval(
+                idata,
+                fdata,
+                surf_params_off,
+                surf_type_off,
+                u32::cast_from(arg),
+                x,
+                y,
+                z,
+            );
             stack[sp] = select(v > f64::new(0.0), 1u32, 0u32);
             sp += 1;
         } else {
             if op == REGION_HALFSPACE_NEG {
-                let v = surf_eval(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(arg), x, y, z);
+                let v = surf_eval(
+                    idata,
+                    fdata,
+                    surf_params_off,
+                    surf_type_off,
+                    u32::cast_from(arg),
+                    x,
+                    y,
+                    z,
+                );
                 stack[sp] = select(v < f64::new(0.0), 1u32, 0u32);
                 sp += 1;
             } else {
@@ -270,7 +360,14 @@ pub(crate) fn cell_contains(
 /// Reflect a unit direction about an axis-aligned / general plane (in a
 /// length-3 `dir` array, mutated in place). Mirrors `gr_reflect_direction`.
 #[cube]
-pub(crate) fn reflect_dir(idata: &Array<i32>, fdata: &Array<f64>, surf_params_off: u32, surf_type_off: u32, s_idx: u32, dir: &mut Array<f64>) {
+pub(crate) fn reflect_dir(
+    idata: &Array<i32>,
+    fdata: &Array<f64>,
+    surf_params_off: u32,
+    surf_type_off: u32,
+    s_idx: u32,
+    dir: &mut Array<f64>,
+) {
     let t = idata[(surf_type_off + s_idx) as usize];
     let p = (surf_params_off + s_idx * SURF_STRIDE) as usize;
     if t == SURF_PLANE_X {
@@ -326,7 +423,14 @@ pub(crate) fn cross_or_die(
             *py = *py + dir[1] * dist;
             *pz = *pz + dir[2] * dist;
             if surf_idx >= 0i32 {
-                reflect_dir(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(surf_idx), dir);
+                reflect_dir(
+                    idata,
+                    fdata,
+                    surf_params_off,
+                    surf_type_off,
+                    u32::cast_from(surf_idx),
+                    dir,
+                );
             }
         } else {
             let nudge = f64::new(1e-10);
@@ -408,10 +512,17 @@ pub(crate) fn find_cell(
                     let r_off = idata[(cell_region_off_a + u32::cast_from(cand)) as usize];
                     let r_len = idata[(cell_region_len_a + u32::cast_from(cand)) as usize];
                     let inside = cell_contains(
-                        idata, fdata, surf_params_off, surf_type_off,
-                        region_op_off, region_arg_off,
-                        u32::cast_from(r_off), u32::cast_from(r_len),
-                        lx, ly, lz,
+                        idata,
+                        fdata,
+                        surf_params_off,
+                        surf_type_off,
+                        region_op_off,
+                        region_arg_off,
+                        u32::cast_from(r_off),
+                        u32::cast_from(r_len),
+                        lx,
+                        ly,
+                        lz,
                     );
                     if inside == 1u32 {
                         chosen = cand;
@@ -470,7 +581,12 @@ pub(crate) fn find_cell(
                                 let sh0 = idata[shp];
                                 let sh1 = idata[shp + 1];
                                 let sh2 = idata[shp + 2];
-                                let inb = ix >= 0i32 && iy >= 0i32 && iz >= 0i32 && ix < sh0 && iy < sh1 && iz < sh2;
+                                let inb = ix >= 0i32
+                                    && iy >= 0i32
+                                    && iz >= 0i32
+                                    && ix < sh0
+                                    && iy < sh1
+                                    && iz < sh2;
                                 if !inb {
                                     depth = u32::new(0);
                                     fc_done = true;
@@ -478,7 +594,10 @@ pub(crate) fn find_cell(
                                     let slab_n = sh0 * sh1;
                                     let linear = iz * slab_n + iy * sh0 + ix;
                                     let luoff = idata[(lat_universes_off_a + lid) as usize];
-                                    cur_univ = u32::cast_from(idata[(lat_universes_a + u32::cast_from(luoff + linear)) as usize]);
+                                    cur_univ = u32::cast_from(
+                                        idata[(lat_universes_a + u32::cast_from(luoff + linear))
+                                            as usize],
+                                    );
                                     off_x = fdata[org] + (fix + 0.5) * fdata[pit];
                                     off_y = fdata[org + 1] + (fiy + 0.5) * fdata[pit + 1];
                                     off_z = fdata[org + 2] + (fiz + 0.5) * fdata[pit + 2];
@@ -564,7 +683,19 @@ pub(crate) fn trace_step(
             let arg = idata[(region_arg_off + u32::cast_from(r_off) + i) as usize];
             let is_hs = op == REGION_HALFSPACE_POS || op == REGION_HALFSPACE_NEG;
             if is_hs {
-                let dd = surf_dist(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(arg), flx, fly, flz, dx, dy, dz);
+                let dd = surf_dist(
+                    idata,
+                    fdata,
+                    surf_params_off,
+                    surf_type_off,
+                    u32::cast_from(arg),
+                    flx,
+                    fly,
+                    flz,
+                    dx,
+                    dy,
+                    dz,
+                );
                 if dd < best_dist {
                     best_dist = dd;
                     best_surf = arg;
@@ -583,10 +714,21 @@ pub(crate) fn trace_step(
             let org = (lat_origin_off + lid * 3u32) as usize;
             let pit = (lat_pitch_off + lid * 3u32) as usize;
             let gd = grid_dist(
-                plx, ply, plz, dx, dy, dz,
-                fdata[org], fdata[org + 1], fdata[org + 2],
-                fdata[pit], fdata[pit + 1], fdata[pit + 2],
-                st_lat_ix[d as usize], st_lat_iy[d as usize], st_lat_iz[d as usize],
+                plx,
+                ply,
+                plz,
+                dx,
+                dy,
+                dz,
+                fdata[org],
+                fdata[org + 1],
+                fdata[org + 2],
+                fdata[pit],
+                fdata[pit + 1],
+                fdata[pit + 2],
+                st_lat_ix[d as usize],
+                st_lat_iy[d as usize],
+                st_lat_iz[d as usize],
             );
             if gd + f64::new(1e-9) < best_dist {
                 best_dist = gd;
@@ -611,9 +753,21 @@ pub(crate) fn trace_step(
 /// `gr_lattice_distance_to_grid`.
 #[cube]
 pub(crate) fn grid_dist(
-    px: f64, py: f64, pz: f64, dx: f64, dy: f64, dz: f64,
-    ox: f64, oy: f64, oz: f64, pitx: f64, pity: f64, pitz: f64,
-    ix: i32, iy: i32, iz: i32,
+    px: f64,
+    py: f64,
+    pz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    pitx: f64,
+    pity: f64,
+    pitz: f64,
+    ix: i32,
+    iy: i32,
+    iz: i32,
 ) -> f64 {
     let big = f64::new(1e30);
     let mut best = big;
@@ -628,10 +782,18 @@ pub(crate) fn grid_axis(pos: f64, d: f64, pitch: f64, idx: i32, cur_best: f64) -
     let mut best = cur_best;
     if d.abs() > f64::new(1e-300) {
         let fwd = d > f64::new(0.0);
-        let target = select(fwd, f64::cast_from(idx + 1i32) * pitch, f64::cast_from(idx) * pitch);
+        let target = select(
+            fwd,
+            f64::cast_from(idx + 1i32) * pitch,
+            f64::cast_from(idx) * pitch,
+        );
         let mut tt = (target - pos) / d;
         if tt <= f64::new(0.0) {
-            let nxt = select(fwd, f64::cast_from(idx + 2i32) * pitch, f64::cast_from(idx - 1i32) * pitch);
+            let nxt = select(
+                fwd,
+                f64::cast_from(idx + 2i32) * pitch,
+                f64::cast_from(idx - 1i32) * pitch,
+            );
             tt = (nxt - pos) / d;
         }
         if tt > f64::new(0.0) && tt < best {

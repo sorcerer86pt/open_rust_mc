@@ -445,7 +445,13 @@ impl PySettings {
 ///   `<data_dir>/../wmp/`. The intended production-precision mode.
 /// - `HybridTableWmp`: pointwise tables with WMP override in the
 ///   resonance window. Industry-baseline accuracy at lower memory.
-#[pyclass(from_py_object, eq, eq_int, name = "XsMode", module = "open_rust_mc._core")]
+#[pyclass(
+    from_py_object,
+    eq,
+    eq_int,
+    name = "XsMode",
+    module = "open_rust_mc._core"
+)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PyXsMode {
     Table,
@@ -487,7 +493,13 @@ impl PyXsMode {
 /// Future variants (e.g. ROCm, Metal, distributed cluster runners)
 /// will be added as new enum members without breaking the existing
 /// names.
-#[pyclass(from_py_object, eq, eq_int, name = "Runner", module = "open_rust_mc._core")]
+#[pyclass(
+    from_py_object,
+    eq,
+    eq_int,
+    name = "Runner",
+    module = "open_rust_mc._core"
+)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PyRunner {
     Cpu,
@@ -1327,9 +1339,8 @@ fn run_gamma_heating(
         gpu_auto_refill: false,
     };
     let t_neu = std::time::Instant::now();
-    let (batch_results, k_running) = py.detach(|| {
-        simulate::run_eigenvalue(&config, &surfaces_rt, &cells_rt, &materials_rt, &xs)
-    });
+    let (batch_results, k_running) = py
+        .detach(|| simulate::run_eigenvalue(&config, &surfaces_rt, &cells_rt, &materials_rt, &xs));
     let neutron_runtime = t_neu.elapsed().as_secs_f64();
 
     // Gather photon source bank from active batches.
@@ -2320,7 +2331,13 @@ fn run_eigenvalue(
 /// CRAM approximation order — Python-visible `CramOrder` enum.
 /// `Order16` is the default for PWR-typical Δt; `Order48` for stiff
 /// activation chains and geologic Δt.
-#[pyclass(from_py_object, eq, eq_int, name = "CramOrder", module = "open_rust_mc._core")]
+#[pyclass(
+    from_py_object,
+    eq,
+    eq_int,
+    name = "CramOrder",
+    module = "open_rust_mc._core"
+)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PyCramOrder {
     Order16,

@@ -125,6 +125,8 @@ fn cubecl_ce_angular_matches_cpu() {
         }
     }
 
-    eprintln!("angular A/B: {checked} (nuclide,E) means checked, worst |Δmean μ| = {worst_dmean:.2e}");
+    eprintln!(
+        "angular A/B: {checked} (nuclide,E) means checked, worst |Δmean μ| = {worst_dmean:.2e}"
+    );
     assert!(checked > 10, "too few angular comparisons");
 }

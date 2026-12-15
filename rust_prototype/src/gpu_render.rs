@@ -45,11 +45,13 @@ use cubecl::prelude::*;
 
 use crate::geometry::Geometry;
 use crate::geometry::flat::{
-    self, check_gpu_rotation_supported, HostTables, FILL_LATTICE, FILL_MATERIAL, FILL_UNIVERSE,
-    FILL_VOID, REGION_HALFSPACE_NEG, REGION_HALFSPACE_POS, SURF_CYL_X, SURF_CYL_Y, SURF_CYL_Z,
-    SURF_PLANE_GENERAL, SURF_PLANE_X, SURF_PLANE_Y, SURF_PLANE_Z, SURF_SPHERE,
+    self, FILL_LATTICE, FILL_MATERIAL, FILL_UNIVERSE, FILL_VOID, HostTables, REGION_HALFSPACE_NEG,
+    REGION_HALFSPACE_POS, SURF_CYL_X, SURF_CYL_Y, SURF_CYL_Z, SURF_PLANE_GENERAL, SURF_PLANE_X,
+    SURF_PLANE_Y, SURF_PLANE_Z, SURF_SPHERE, check_gpu_rotation_supported,
 };
-use crate::gpu_cubecl_geom::{cell_contains, grid_dist, surf_dist, surf_eval, MAX_DEPTH, MAX_DEPTH_USIZE, SURF_STRIDE};
+use crate::gpu_cubecl_geom::{
+    MAX_DEPTH, MAX_DEPTH_USIZE, SURF_STRIDE, cell_contains, grid_dist, surf_dist, surf_eval,
+};
 
 // ── meta header layout (u32 slots) ──────────────────────────────────
 // Scalar counts + element-offsets locating each sub-array inside the
@@ -128,11 +130,7 @@ impl CameraParams {
         fov_deg: f64,
         aspect: f64,
     ) -> Self {
-        let dir = [
-            elev.cos() * azim.cos(),
-            elev.cos() * azim.sin(),
-            elev.sin(),
-        ];
+        let dir = [elev.cos() * azim.cos(), elev.cos() * azim.sin(), elev.sin()];
         let pos = [
             target[0] + dir[0] * radius,
             target[1] + dir[1] * radius,
@@ -430,7 +428,8 @@ fn raycast(
 
         // Primary ray.
         let ndc_x = (f64::cast_from(px) + f64::new(0.5)) / f64::cast_from(width) * 2.0 - 1.0;
-        let ndc_y = f64::new(1.0) - (f64::cast_from(py) + f64::new(0.5)) / f64::cast_from(height) * 2.0;
+        let ndc_y =
+            f64::new(1.0) - (f64::cast_from(py) + f64::new(0.5)) / f64::cast_from(height) * 2.0;
         let sx = ndc_x * cam[C_ASPECT] * cam[C_TAN_HALF_FOV];
         let sy = ndc_y * cam[C_TAN_HALF_FOV];
         let ddx = cam[C_FWD] + cam[C_RIGHT] * sx + cam[C_UP] * sy;
@@ -448,9 +447,33 @@ fn raycast(
         let mut tmin = f64::new(-1e30);
         let mut tmax = f64::new(1e30);
         let mut miss = false;
-        slab(ox, rdx, cam[C_AABB_MIN], cam[C_AABB_MAX], &mut tmin, &mut tmax, &mut miss);
-        slab(oy, rdy, cam[C_AABB_MIN + 1], cam[C_AABB_MAX + 1], &mut tmin, &mut tmax, &mut miss);
-        slab(oz, rdz, cam[C_AABB_MIN + 2], cam[C_AABB_MAX + 2], &mut tmin, &mut tmax, &mut miss);
+        slab(
+            ox,
+            rdx,
+            cam[C_AABB_MIN],
+            cam[C_AABB_MAX],
+            &mut tmin,
+            &mut tmax,
+            &mut miss,
+        );
+        slab(
+            oy,
+            rdy,
+            cam[C_AABB_MIN + 1],
+            cam[C_AABB_MAX + 1],
+            &mut tmin,
+            &mut tmax,
+            &mut miss,
+        );
+        slab(
+            oz,
+            rdz,
+            cam[C_AABB_MIN + 2],
+            cam[C_AABB_MAX + 2],
+            &mut tmin,
+            &mut tmax,
+            &mut miss,
+        );
 
         let mut color = bg;
         let entered = !miss && tmax >= tmin && tmax >= f64::new(0.0);
@@ -528,14 +551,25 @@ fn raycast(
                                 let mut ci_idx = i32::new(0);
                                 for k in 0..u32::cast_from(c_len) {
                                     if chosen < 0i32 {
-                                        let cand = idata[(univ_cell_indices_a + u32::cast_from(c_off) + k) as usize];
-                                        let r_off = idata[(cell_region_off_a + u32::cast_from(cand)) as usize];
-                                        let r_len = idata[(cell_region_len_a + u32::cast_from(cand)) as usize];
+                                        let cand =
+                                            idata[(univ_cell_indices_a + u32::cast_from(c_off) + k)
+                                                as usize];
+                                        let r_off = idata
+                                            [(cell_region_off_a + u32::cast_from(cand)) as usize];
+                                        let r_len = idata
+                                            [(cell_region_len_a + u32::cast_from(cand)) as usize];
                                         let inside = cell_contains(
-                                            idata, fdata, surf_params_off, surf_type_off,
-                                            region_op_off, region_arg_off,
-                                            u32::cast_from(r_off), u32::cast_from(r_len),
-                                            lx, ly, lz,
+                                            idata,
+                                            fdata,
+                                            surf_params_off,
+                                            surf_type_off,
+                                            region_op_off,
+                                            region_arg_off,
+                                            u32::cast_from(r_off),
+                                            u32::cast_from(r_len),
+                                            lx,
+                                            ly,
+                                            lz,
                                         );
                                         if inside == 1u32 {
                                             chosen = cand;
@@ -560,8 +594,10 @@ fn raycast(
                                     st_lat_iz[depth as usize] = lat_iz;
                                     depth += 1;
 
-                                    let ft = idata[(cell_fill_type_a + u32::cast_from(ci_idx)) as usize];
-                                    let fd = idata[(cell_fill_data_a + u32::cast_from(ci_idx)) as usize];
+                                    let ft =
+                                        idata[(cell_fill_type_a + u32::cast_from(ci_idx)) as usize];
+                                    let fd =
+                                        idata[(cell_fill_data_a + u32::cast_from(ci_idx)) as usize];
                                     if ft == FILL_MATERIAL {
                                         fc_done = true;
                                     } else {
@@ -578,7 +614,8 @@ fn raycast(
                                                 if ft == FILL_LATTICE {
                                                     // Rect lattice element resolution.
                                                     let lid = u32::cast_from(fd);
-                                                    let org = (lat_origin_off + lid * 3u32) as usize;
+                                                    let org =
+                                                        (lat_origin_off + lid * 3u32) as usize;
                                                     let pit = (lat_pitch_off + lid * 3u32) as usize;
                                                     let shp = (lat_shape_off + lid * 3u32) as usize;
                                                     let rx = lx - fdata[org];
@@ -593,18 +630,31 @@ fn raycast(
                                                     let sh0 = idata[shp];
                                                     let sh1 = idata[shp + 1];
                                                     let sh2 = idata[shp + 2];
-                                                    let inb = ix >= 0i32 && iy >= 0i32 && iz >= 0i32 && ix < sh0 && iy < sh1 && iz < sh2;
+                                                    let inb = ix >= 0i32
+                                                        && iy >= 0i32
+                                                        && iz >= 0i32
+                                                        && ix < sh0
+                                                        && iy < sh1
+                                                        && iz < sh2;
                                                     if !inb {
                                                         leak = true;
                                                         fc_done = true;
                                                     } else {
                                                         let slab_n = sh0 * sh1;
                                                         let linear = iz * slab_n + iy * sh0 + ix;
-                                                        let luoff = idata[(lat_universes_off_a + lid) as usize];
-                                                        cur_univ = u32::cast_from(idata[(lat_universes_a + u32::cast_from(luoff + linear)) as usize]);
-                                                        off_x = fdata[org] + (fix + 0.5) * fdata[pit];
-                                                        off_y = fdata[org + 1] + (fiy + 0.5) * fdata[pit + 1];
-                                                        off_z = fdata[org + 2] + (fiz + 0.5) * fdata[pit + 2];
+                                                        let luoff = idata
+                                                            [(lat_universes_off_a + lid) as usize];
+                                                        cur_univ = u32::cast_from(
+                                                            idata[(lat_universes_a
+                                                                + u32::cast_from(luoff + linear))
+                                                                as usize],
+                                                        );
+                                                        off_x =
+                                                            fdata[org] + (fix + 0.5) * fdata[pit];
+                                                        off_y = fdata[org + 1]
+                                                            + (fiy + 0.5) * fdata[pit + 1];
+                                                        off_z = fdata[org + 2]
+                                                            + (fiz + 0.5) * fdata[pit + 2];
                                                         has_lat = 1i32;
                                                         lat_id = i32::cast_from(lid);
                                                         lat_ix = ix;
@@ -655,22 +705,46 @@ fn raycast(
                                 let hz = wz - cof_z;
 
                                 // Nearest bounding halfspace surface.
-                                let r_off = idata[(cell_region_off_a + u32::cast_from(ci)) as usize];
-                                let r_len = idata[(cell_region_len_a + u32::cast_from(ci)) as usize];
+                                let r_off =
+                                    idata[(cell_region_off_a + u32::cast_from(ci)) as usize];
+                                let r_len =
+                                    idata[(cell_region_len_a + u32::cast_from(ci)) as usize];
                                 let mut best = i32::new(-1);
                                 let mut best_abs = f64::new(1e30);
                                 for i in 0..u32::cast_from(r_len) {
-                                    let op = idata[(region_op_off + u32::cast_from(r_off) + i) as usize];
-                                    let arg = idata[(region_arg_off + u32::cast_from(r_off) + i) as usize];
+                                    let op =
+                                        idata[(region_op_off + u32::cast_from(r_off) + i) as usize];
+                                    let arg = idata
+                                        [(region_arg_off + u32::cast_from(r_off) + i) as usize];
                                     if op == REGION_HALFSPACE_POS {
-                                        let v = surf_eval(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(arg), hx, hy, hz).abs();
+                                        let v = surf_eval(
+                                            idata,
+                                            fdata,
+                                            surf_params_off,
+                                            surf_type_off,
+                                            u32::cast_from(arg),
+                                            hx,
+                                            hy,
+                                            hz,
+                                        )
+                                        .abs();
                                         if v < best_abs {
                                             best_abs = v;
                                             best = arg;
                                         }
                                     } else {
                                         if op == REGION_HALFSPACE_NEG {
-                                            let v = surf_eval(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(arg), hx, hy, hz).abs();
+                                            let v = surf_eval(
+                                                idata,
+                                                fdata,
+                                                surf_params_off,
+                                                surf_type_off,
+                                                u32::cast_from(arg),
+                                                hx,
+                                                hy,
+                                                hz,
+                                            )
+                                            .abs();
                                             if v < best_abs {
                                                 best_abs = v;
                                                 best = arg;
@@ -683,7 +757,17 @@ fn raycast(
                                 let mut ny = -rdy;
                                 let mut nz = -rdz;
                                 if best >= 0i32 {
-                                    surf_normal(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(best), hx, hy, hz, &mut normal);
+                                    surf_normal(
+                                        idata,
+                                        fdata,
+                                        surf_params_off,
+                                        surf_type_off,
+                                        u32::cast_from(best),
+                                        hx,
+                                        hy,
+                                        hz,
+                                        &mut normal,
+                                    );
                                     nx = normal[0];
                                     ny = normal[1];
                                     nz = normal[2];
@@ -695,19 +779,31 @@ fn raycast(
                                 }
 
                                 // Lambert: key light + head-light.
-                                let kl = (f64::new(0.35) * 0.35 + f64::new(0.45) * 0.45 + f64::new(0.82) * 0.82).sqrt();
+                                let kl = (f64::new(0.35) * 0.35
+                                    + f64::new(0.45) * 0.45
+                                    + f64::new(0.82) * 0.82)
+                                    .sqrt();
                                 let kd = fmax0((nx * 0.35 + ny * 0.45 + nz * 0.82) / kl);
                                 let hd = fmax0(-(nx * rdx + ny * rdy + nz * rdz));
-                                let lit_raw = f64::new(0.18) + f64::new(0.82) * (f64::new(0.55) * kd + f64::new(0.45) * hd);
+                                let lit_raw = f64::new(0.18)
+                                    + f64::new(0.82) * (f64::new(0.55) * kd + f64::new(0.45) * hd);
                                 let lit = select(lit_raw > f64::new(1.15), f64::new(1.15), lit_raw);
 
                                 let mut rr = f64::new(200.0);
                                 let mut gg = f64::new(200.0);
                                 let mut bb = f64::new(200.0);
                                 if u32::cast_from(m) < n_materials {
-                                    rr = f64::cast_from(idata[(palette_off + u32::cast_from(m) * 3u32) as usize]);
-                                    gg = f64::cast_from(idata[(palette_off + u32::cast_from(m) * 3u32 + 1u32) as usize]);
-                                    bb = f64::cast_from(idata[(palette_off + u32::cast_from(m) * 3u32 + 2u32) as usize]);
+                                    rr = f64::cast_from(
+                                        idata[(palette_off + u32::cast_from(m) * 3u32) as usize],
+                                    );
+                                    gg = f64::cast_from(
+                                        idata[(palette_off + u32::cast_from(m) * 3u32 + 1u32)
+                                            as usize],
+                                    );
+                                    bb = f64::cast_from(
+                                        idata[(palette_off + u32::cast_from(m) * 3u32 + 2u32)
+                                            as usize],
+                                    );
                                 }
                                 // Composite the (fully opaque) hit under whatever
                                 // translucent fluid the ray already passed through,
@@ -731,14 +827,31 @@ fn raycast(
                                     fly = fly - st_offy[d as usize];
                                     flz = flz - st_offz[d as usize];
                                     let cci = st_cell[d as usize];
-                                    let r_off = idata[(cell_region_off_a + u32::cast_from(cci)) as usize];
-                                    let r_len = idata[(cell_region_len_a + u32::cast_from(cci)) as usize];
+                                    let r_off =
+                                        idata[(cell_region_off_a + u32::cast_from(cci)) as usize];
+                                    let r_len =
+                                        idata[(cell_region_len_a + u32::cast_from(cci)) as usize];
                                     for i in 0..u32::cast_from(r_len) {
-                                        let op = idata[(region_op_off + u32::cast_from(r_off) + i) as usize];
-                                        let arg = idata[(region_arg_off + u32::cast_from(r_off) + i) as usize];
-                                        let is_hs = op == REGION_HALFSPACE_POS || op == REGION_HALFSPACE_NEG;
+                                        let op = idata
+                                            [(region_op_off + u32::cast_from(r_off) + i) as usize];
+                                        let arg = idata
+                                            [(region_arg_off + u32::cast_from(r_off) + i) as usize];
+                                        let is_hs = op == REGION_HALFSPACE_POS
+                                            || op == REGION_HALFSPACE_NEG;
                                         if is_hs {
-                                            let dd = surf_dist(idata, fdata, surf_params_off, surf_type_off, u32::cast_from(arg), flx, fly, flz, rdx, rdy, rdz);
+                                            let dd = surf_dist(
+                                                idata,
+                                                fdata,
+                                                surf_params_off,
+                                                surf_type_off,
+                                                u32::cast_from(arg),
+                                                flx,
+                                                fly,
+                                                flz,
+                                                rdx,
+                                                rdy,
+                                                rdz,
+                                            );
                                             if dd < best_dist {
                                                 best_dist = dd;
                                             }
@@ -756,10 +869,21 @@ fn raycast(
                                         let org = (lat_origin_off + lid * 3u32) as usize;
                                         let pit = (lat_pitch_off + lid * 3u32) as usize;
                                         let gd = grid_dist(
-                                            plx, ply, plz, rdx, rdy, rdz,
-                                            fdata[org], fdata[org + 1], fdata[org + 2],
-                                            fdata[pit], fdata[pit + 1], fdata[pit + 2],
-                                            st_lat_ix[d as usize], st_lat_iy[d as usize], st_lat_iz[d as usize],
+                                            plx,
+                                            ply,
+                                            plz,
+                                            rdx,
+                                            rdy,
+                                            rdz,
+                                            fdata[org],
+                                            fdata[org + 1],
+                                            fdata[org + 2],
+                                            fdata[pit],
+                                            fdata[pit + 1],
+                                            fdata[pit + 2],
+                                            st_lat_ix[d as usize],
+                                            st_lat_iy[d as usize],
+                                            st_lat_iz[d as usize],
                                         );
                                         if gd + f64::new(1e-9) < best_dist {
                                             best_dist = gd;
@@ -785,9 +909,18 @@ fn raycast(
                                     let mut tbl = f64::new(190.0);
                                     if u32::cast_from(m) < n_materials {
                                         absb = fdata[(absorb_off + u32::cast_from(m)) as usize];
-                                        tr = f64::cast_from(idata[(palette_off + u32::cast_from(m) * 3u32) as usize]);
-                                        tg = f64::cast_from(idata[(palette_off + u32::cast_from(m) * 3u32 + 1u32) as usize]);
-                                        tbl = f64::cast_from(idata[(palette_off + u32::cast_from(m) * 3u32 + 2u32) as usize]);
+                                        tr = f64::cast_from(
+                                            idata
+                                                [(palette_off + u32::cast_from(m) * 3u32) as usize],
+                                        );
+                                        tg = f64::cast_from(
+                                            idata[(palette_off + u32::cast_from(m) * 3u32 + 1u32)
+                                                as usize],
+                                        );
+                                        tbl = f64::cast_from(
+                                            idata[(palette_off + u32::cast_from(m) * 3u32 + 2u32)
+                                                as usize],
+                                        );
                                     }
                                     if absb > f64::new(0.0) {
                                         let seg_alpha = f64::new(1.0) - (-(absb * best_dist)).exp();
@@ -935,7 +1068,12 @@ pub fn render_rgb<R: Runtime>(
 /// Convenience: render on the default WGPU device (Vulkan / Metal /
 /// DX12 / WebGPU — whatever the platform offers). Always available
 /// since the `wgpu` runtime is a hard dependency.
-pub fn render_rgb_wgpu(packed: &PackedScene, cam: &CameraParams, width: u32, height: u32) -> Vec<u32> {
+pub fn render_rgb_wgpu(
+    packed: &PackedScene,
+    cam: &CameraParams,
+    width: u32,
+    height: u32,
+) -> Vec<u32> {
     let device = cubecl::wgpu::WgpuDevice::default();
     render_rgb::<cubecl::wgpu::WgpuRuntime>(&device, packed, cam, width, height)
 }
@@ -944,9 +1082,9 @@ pub fn render_rgb_wgpu(packed: &PackedScene, cam: &CameraParams, width: u32, hei
 mod tests {
     use super::*;
     use crate::geometry::cell::{self, Cell, CellFill, CellId};
+    use crate::geometry::flat::build_host_tables;
     use crate::geometry::surface::{BoundaryCondition, Surface};
     use crate::geometry::universe::{Universe, UniverseId};
-    use crate::geometry::flat::build_host_tables;
 
     /// A solid sphere (material 0) sitting in a vacuum box (material 1,
     /// transparent). Renders the sphere silhouette. Exercises the full
