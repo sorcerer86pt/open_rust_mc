@@ -248,7 +248,7 @@ pub fn pack_scene(
     meta[M_OFF_ABSORB] = push_f64(&mut fdata, absorb);
 
     meta[M_N_SURFACES] = geom.surfaces.len() as u32;
-    meta[M_ROOT_UNIVERSE] = geom.root_universe.0 as u32;
+    meta[M_ROOT_UNIVERSE] = geom.root_universe.0;
     meta[M_N_MATERIALS] = palette.len() as u32;
 
     if idata.is_empty() {
@@ -314,23 +314,23 @@ fn surf_normal(
 ) {
     let t = idata[(surf_type_off + s_idx) as usize];
     let p = (surf_params_off + s_idx * SURF_STRIDE) as usize;
-    let mut ax = f64::new(0.0);
-    let mut ay = f64::new(0.0);
-    let mut az = f64::new(1.0);
+    let mut ax = f64::new(0.0_f32);
+    let mut ay = f64::new(0.0_f32);
+    let mut az = f64::new(1.0_f32);
     if t == SURF_PLANE_X {
-        ax = f64::new(1.0);
-        ay = f64::new(0.0);
-        az = f64::new(0.0);
+        ax = 1.0f64;
+        ay = 0.0f64;
+        az = 0.0f64;
     } else {
         if t == SURF_PLANE_Y {
-            ax = f64::new(0.0);
-            ay = f64::new(1.0);
-            az = f64::new(0.0);
+            ax = 0.0f64;
+            ay = 1.0f64;
+            az = 0.0f64;
         } else {
             if t == SURF_PLANE_Z {
-                ax = f64::new(0.0);
-                ay = f64::new(0.0);
-                az = f64::new(1.0);
+                ax = 0.0f64;
+                ay = 0.0f64;
+                az = 1.0f64;
             } else {
                 if t == SURF_SPHERE {
                     ax = x - fdata[p];
@@ -340,16 +340,16 @@ fn surf_normal(
                     if t == SURF_CYL_Z {
                         ax = x - fdata[p];
                         ay = y - fdata[p + 1];
-                        az = f64::new(0.0);
+                        az = 0.0f64;
                     } else {
                         if t == SURF_CYL_X {
-                            ax = f64::new(0.0);
+                            ax = 0.0f64;
                             ay = y - fdata[p];
                             az = z - fdata[p + 1];
                         } else {
                             if t == SURF_CYL_Y {
                                 ax = x - fdata[p];
-                                ay = f64::new(0.0);
+                                ay = 0.0f64;
                                 az = z - fdata[p + 1];
                             } else {
                                 if t == SURF_PLANE_GENERAL {
@@ -365,14 +365,14 @@ fn surf_normal(
         }
     }
     let len = (ax * ax + ay * ay + az * az).sqrt();
-    if len > f64::new(1e-12) {
+    if len > 1e-12f64 {
         n[0] = ax / len;
         n[1] = ay / len;
         n[2] = az / len;
     } else {
-        n[0] = f64::new(0.0);
-        n[1] = f64::new(0.0);
-        n[2] = f64::new(1.0);
+        n[0] = 0.0f64;
+        n[1] = 0.0f64;
+        n[2] = 1.0f64;
     }
 }
 
@@ -421,21 +421,20 @@ fn raycast(
         // Background gradient (dark slate).
         let bf = f64::cast_from(py) / f64::cast_from(select(height < 1u32, 1u32, height));
         let bg = pack_rgb(
-            f64::new(16.0) + f64::new(14.0) * bf,
-            f64::new(17.0) + f64::new(16.0) * bf,
-            f64::new(23.0) + f64::new(19.0) * bf,
+            16.0f64 + 14.0f64 * bf,
+            17.0f64 + 16.0f64 * bf,
+            23.0f64 + 19.0f64 * bf,
         );
 
         // Primary ray.
-        let ndc_x = (f64::cast_from(px) + f64::new(0.5)) / f64::cast_from(width) * 2.0 - 1.0;
-        let ndc_y =
-            f64::new(1.0) - (f64::cast_from(py) + f64::new(0.5)) / f64::cast_from(height) * 2.0;
+        let ndc_x = (f64::cast_from(px) + 0.5f64) / f64::cast_from(width) * 2.0 - 1.0;
+        let ndc_y = 1.0f64 - (f64::cast_from(py) + 0.5f64) / f64::cast_from(height) * 2.0;
         let sx = ndc_x * cam[C_ASPECT] * cam[C_TAN_HALF_FOV];
         let sy = ndc_y * cam[C_TAN_HALF_FOV];
         let ddx = cam[C_FWD] + cam[C_RIGHT] * sx + cam[C_UP] * sy;
         let ddy = cam[C_FWD + 1] + cam[C_RIGHT + 1] * sx + cam[C_UP + 1] * sy;
         let ddz = cam[C_FWD + 2] + cam[C_RIGHT + 2] * sx + cam[C_UP + 2] * sy;
-        let dinv = f64::new(1.0) / (ddx * ddx + ddy * ddy + ddz * ddz).sqrt();
+        let dinv = 1.0f64 / (ddx * ddx + ddy * ddy + ddz * ddz).sqrt();
         let rdx = ddx * dinv;
         let rdy = ddy * dinv;
         let rdz = ddz * dinv;
@@ -444,8 +443,8 @@ fn raycast(
         let oz = cam[C_POS + 2];
 
         // Ray vs world AABB.
-        let mut tmin = f64::new(-1e30);
-        let mut tmax = f64::new(1e30);
+        let mut tmin = f64::new(-1e30_f32);
+        let mut tmax = f64::new(1e30_f32);
         let mut miss = false;
         slab(
             ox,
@@ -476,7 +475,7 @@ fn raycast(
         );
 
         let mut color = bg;
-        let entered = !miss && tmax >= tmin && tmax >= f64::new(0.0);
+        let entered = !miss && tmax >= tmin && tmax >= 0.0f64;
         if entered {
             let ex = cam[C_AABB_MAX] - cam[C_AABB_MIN];
             let ey = cam[C_AABB_MAX + 1] - cam[C_AABB_MIN + 1];
@@ -485,7 +484,7 @@ fn raycast(
             let micro = diag / 1024.0;
             let eps = diag * 1e-7;
 
-            let mut t = select(tmin > f64::new(0.0), tmin, f64::new(0.0)) + eps;
+            let mut t = select(tmin > 0.0f64, tmin, 0.0f64) + eps;
 
             // Stack arrays (parallel SoA, depth ≤ MAX_DEPTH).
             let mut st_cell = Array::<i32>::new(MAX_DEPTH_USIZE);
@@ -505,10 +504,10 @@ fn raycast(
             // rasterizer workarounds for out-of-order primitives, which a
             // ray-marcher doesn't have. `trans` = remaining transmittance
             // (1 → fully clear so far); `acc_*` = pre-multiplied colour.
-            let mut acc_r = f64::new(0.0);
-            let mut acc_g = f64::new(0.0);
-            let mut acc_b = f64::new(0.0);
-            let mut trans = f64::new(1.0);
+            let mut acc_r = f64::new(0.0_f32);
+            let mut acc_g = f64::new(0.0_f32);
+            let mut acc_b = f64::new(0.0_f32);
+            let mut trans = f64::new(1.0_f32);
 
             let mut done = false;
             for _iter in 0..4096u32 {
@@ -524,9 +523,9 @@ fn raycast(
                         // rect lattices, filling the stack. Single-exit.
                         let mut depth = u32::new(0);
                         let mut cur_univ = root_universe;
-                        let mut off_x = f64::new(0.0);
-                        let mut off_y = f64::new(0.0);
-                        let mut off_z = f64::new(0.0);
+                        let mut off_x = f64::new(0.0_f32);
+                        let mut off_y = f64::new(0.0_f32);
+                        let mut off_z = f64::new(0.0_f32);
                         let mut has_lat = i32::new(0);
                         let mut lat_id = i32::new(0);
                         let mut lat_ix = i32::new(0);
@@ -540,9 +539,9 @@ fn raycast(
 
                         for _d in 0..MAX_DEPTH {
                             if !fc_done {
-                                lx = lx - off_x;
-                                ly = ly - off_y;
-                                lz = lz - off_z;
+                                lx -= off_x;
+                                ly -= off_y;
+                                lz -= off_z;
 
                                 // Scan this universe's cells.
                                 let c_off = idata[(univ_cells_off_base + cur_univ) as usize];
@@ -606,9 +605,9 @@ fn raycast(
                                         } else {
                                             if ft == FILL_UNIVERSE {
                                                 cur_univ = u32::cast_from(fd);
-                                                off_x = f64::new(0.0);
-                                                off_y = f64::new(0.0);
-                                                off_z = f64::new(0.0);
+                                                off_x = 0.0f64;
+                                                off_y = 0.0f64;
+                                                off_z = 0.0f64;
                                                 has_lat = 0i32;
                                             } else {
                                                 if ft == FILL_LATTICE {
@@ -674,7 +673,7 @@ fn raycast(
                         }
 
                         if leak || depth == 0u32 {
-                            t = t + micro;
+                            t += micro;
                         } else {
                             let ci = st_cell[(depth - 1) as usize];
                             let ft = idata[(cell_fill_type_a + u32::cast_from(ci)) as usize];
@@ -692,9 +691,9 @@ fn raycast(
 
                             if ft == FILL_MATERIAL && is_opaque {
                                 // Cumulative offset to local frame.
-                                let mut cof_x = f64::new(0.0);
-                                let mut cof_y = f64::new(0.0);
-                                let mut cof_z = f64::new(0.0);
+                                let mut cof_x = f64::new(0.0_f32);
+                                let mut cof_y = f64::new(0.0_f32);
+                                let mut cof_z = f64::new(0.0_f32);
                                 for i in 0..depth {
                                     cof_x = cof_x + st_offx[i as usize];
                                     cof_y = cof_y + st_offy[i as usize];
@@ -710,7 +709,7 @@ fn raycast(
                                 let r_len =
                                     idata[(cell_region_len_a + u32::cast_from(ci)) as usize];
                                 let mut best = i32::new(-1);
-                                let mut best_abs = f64::new(1e30);
+                                let mut best_abs = f64::new(1e30_f32);
                                 for i in 0..u32::cast_from(r_len) {
                                     let op =
                                         idata[(region_op_off + u32::cast_from(r_off) + i) as usize];
@@ -772,26 +771,22 @@ fn raycast(
                                     ny = normal[1];
                                     nz = normal[2];
                                 }
-                                if nx * rdx + ny * rdy + nz * rdz > f64::new(0.0) {
+                                if nx * rdx + ny * rdy + nz * rdz > 0.0f64 {
                                     nx = -nx;
                                     ny = -ny;
                                     nz = -nz;
                                 }
 
                                 // Lambert: key light + head-light.
-                                let kl = (f64::new(0.35) * 0.35
-                                    + f64::new(0.45) * 0.45
-                                    + f64::new(0.82) * 0.82)
-                                    .sqrt();
+                                let kl = (0.35f64 * 0.35 + 0.45f64 * 0.45 + 0.82f64 * 0.82).sqrt();
                                 let kd = fmax0((nx * 0.35 + ny * 0.45 + nz * 0.82) / kl);
                                 let hd = fmax0(-(nx * rdx + ny * rdy + nz * rdz));
-                                let lit_raw = f64::new(0.18)
-                                    + f64::new(0.82) * (f64::new(0.55) * kd + f64::new(0.45) * hd);
-                                let lit = select(lit_raw > f64::new(1.15), f64::new(1.15), lit_raw);
+                                let lit_raw = 0.18f64 + 0.82f64 * (0.55f64 * kd + 0.45f64 * hd);
+                                let lit = select(lit_raw > 1.15f64, 1.15f64, lit_raw);
 
-                                let mut rr = f64::new(200.0);
-                                let mut gg = f64::new(200.0);
-                                let mut bb = f64::new(200.0);
+                                let mut rr = f64::new(200.0_f32);
+                                let mut gg = f64::new(200.0_f32);
+                                let mut bb = f64::new(200.0_f32);
                                 if u32::cast_from(m) < n_materials {
                                     rr = f64::cast_from(
                                         idata[(palette_off + u32::cast_from(m) * 3u32) as usize],
@@ -808,15 +803,15 @@ fn raycast(
                                 // Composite the (fully opaque) hit under whatever
                                 // translucent fluid the ray already passed through,
                                 // then terminate this ray.
-                                acc_r = acc_r + trans * rr * lit;
-                                acc_g = acc_g + trans * gg * lit;
-                                acc_b = acc_b + trans * bb * lit;
-                                trans = f64::new(0.0);
+                                acc_r += trans * rr * lit;
+                                acc_g += trans * gg * lit;
+                                acc_b += trans * bb * lit;
+                                trans = 0.0f64;
                                 done = true;
                             } else {
                                 // Transparent (air/void) — step to next surface
                                 // crossing across all stack cells + rect grids.
-                                let mut best_dist = f64::new(1e30);
+                                let mut best_dist = f64::new(1e30_f32);
 
                                 // Per-frame local positions.
                                 let mut flx = wx;
@@ -885,7 +880,7 @@ fn raycast(
                                             st_lat_iy[d as usize],
                                             st_lat_iz[d as usize],
                                         );
-                                        if gd + f64::new(1e-9) < best_dist {
+                                        if gd + 1e-9f64 < best_dist {
                                             best_dist = gd;
                                         }
                                     }
@@ -894,7 +889,7 @@ fn raycast(
                                     plz = plz - st_offz[d as usize];
                                 }
 
-                                if best_dist >= f64::new(1e29) {
+                                if best_dist >= 1e29f64 {
                                     done = true;
                                 } else {
                                     // Composite the translucent fluid segment the
@@ -903,10 +898,10 @@ fn raycast(
                                     // tint of the fluid's palette colour so deeper
                                     // structure reads dimmer (Beer-Lambert, exact
                                     // front-to-back — no peeling needed).
-                                    let mut absb = f64::new(0.0);
-                                    let mut tr = f64::new(120.0);
-                                    let mut tg = f64::new(140.0);
-                                    let mut tbl = f64::new(190.0);
+                                    let mut absb = f64::new(0.0_f32);
+                                    let mut tr = f64::new(120.0_f32);
+                                    let mut tg = f64::new(140.0_f32);
+                                    let mut tbl = f64::new(190.0_f32);
                                     if u32::cast_from(m) < n_materials {
                                         absb = fdata[(absorb_off + u32::cast_from(m)) as usize];
                                         tr = f64::cast_from(
@@ -922,18 +917,18 @@ fn raycast(
                                                 as usize],
                                         );
                                     }
-                                    if absb > f64::new(0.0) {
-                                        let seg_alpha = f64::new(1.0) - (-(absb * best_dist)).exp();
+                                    if absb > 0.0f64 {
+                                        let seg_alpha = 1.0f64 - (-(absb * best_dist)).exp();
                                         let contrib = trans * seg_alpha;
                                         // Tint dimmed so the fluid reads as a haze,
                                         // not a solid fill.
-                                        acc_r = acc_r + contrib * tr * 0.35;
-                                        acc_g = acc_g + contrib * tg * 0.35;
-                                        acc_b = acc_b + contrib * tbl * 0.35;
-                                        trans = trans - contrib;
+                                        acc_r += contrib * tr * 0.35;
+                                        acc_g += contrib * tg * 0.35;
+                                        acc_b += contrib * tbl * 0.35;
+                                        trans -= contrib;
                                     }
                                     t = t + best_dist + eps;
-                                    if trans < f64::new(0.02) {
+                                    if trans < 0.02f64 {
                                         done = true;
                                     }
                                 }
@@ -965,7 +960,7 @@ fn slab(o: f64, d: f64, lo: f64, hi: f64, tmin: &mut f64, tmax: &mut f64, miss: 
     // NOTE: CubeCL `&mut` scalar params ARE writable when the argument
     // is a kernel-local mutable variable (the restriction is on
     // re-binding a comptime literal). Verified by the smoke test.
-    if d.abs() < f64::new(1e-12) {
+    if d.abs() < 1e-12f64 {
         if o < lo {
             *miss = true;
         }
@@ -973,7 +968,7 @@ fn slab(o: f64, d: f64, lo: f64, hi: f64, tmin: &mut f64, tmax: &mut f64, miss: 
             *miss = true;
         }
     } else {
-        let inv = f64::new(1.0) / d;
+        let inv = 1.0f64 / d;
         let t0 = (lo - o) * inv;
         let t1 = (hi - o) * inv;
         let a = select(t0 < t1, t0, t1);
@@ -990,7 +985,7 @@ fn slab(o: f64, d: f64, lo: f64, hi: f64, tmin: &mut f64, tmax: &mut f64, miss: 
 /// `max(x, 0)` without the `FloatOps`/`Ord` method ambiguity.
 #[cube]
 fn fmax0(x: f64) -> f64 {
-    select(x > f64::new(0.0), x, f64::new(0.0))
+    select(x > 0.0f64, x, 0.0f64)
 }
 
 /// Pack three 0..255 f64 channels into 0xRRGGBB, clamped.
@@ -1004,8 +999,8 @@ fn pack_rgb(r: f64, g: f64, b: f64) -> u32 {
 
 #[cube]
 fn clamp255(v: f64) -> f64 {
-    let lo = select(v > f64::new(0.0), v, f64::new(0.0));
-    select(lo > f64::new(255.0), f64::new(255.0), lo)
+    let lo = select(v > 0.0f64, v, 0.0f64);
+    select(lo > 255.0f64, 255.0f64, lo)
 }
 
 // ── Host harness ────────────────────────────────────────────────────
@@ -1046,6 +1041,7 @@ pub fn render_rgb<R: Runtime>(
     let threads_per_block = 64u32;
     let blocks = n_pixels.div_ceil(threads_per_block as usize) as u32;
 
+    // SAFETY: unchecked launch, so indices must stay in range: `out` holds exactly `n_pixels` entries and the kernel writes only when `pid < width*height`, which equals `n_pixels` (both come from the same `meta`). The blob offsets in `meta` come from `pack_scene` and index within `idata`/`fdata`.
     unsafe {
         raycast::launch_unchecked::<R>(
             &client,

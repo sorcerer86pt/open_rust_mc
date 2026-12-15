@@ -248,12 +248,8 @@ impl ReactionRateTally {
     /// Reset all bins to zero. Use between depletion steps so the
     /// next eigenvalue solve collapses against its own flux spectrum.
     pub fn reset(&mut self) {
-        for f in &mut self.flux_w_d {
-            *f = 0.0;
-        }
-        for r in &mut self.rate_w_d_sigma {
-            *r = 0.0;
-        }
+        self.flux_w_d.fill(0.0);
+        self.rate_w_d_sigma.fill(0.0);
     }
 }
 

@@ -72,6 +72,9 @@ const M_OFF_MAT_XS: usize = 35; // [σ_t, σ_a, σ_f, ν̄] × n_materials
 
 const META_LEN: usize = 40;
 
+/// π for kernel code (a named const keeps the `#[cube]` body readable).
+const PI_XS: f64 = core::f64::consts::PI;
+
 // ── Per-material constant cross sections ────────────────────────────
 
 /// Constant cross sections for one material (barns-as-macroscopic;
@@ -155,7 +158,7 @@ pub fn pack_transport(
         .collect();
     meta[M_OFF_MAT_XS] = push_f64(&mut fdata, &xs_flat);
 
-    meta[M_ROOT_UNIVERSE] = geom.root_universe.0 as u32;
+    meta[M_ROOT_UNIVERSE] = geom.root_universe.0;
     meta[M_N_MATERIALS] = materials.len() as u32;
 
     if idata.is_empty() {
@@ -361,7 +364,7 @@ fn const_xs_kernel(
                         let dist = ts[0];
                         let surf_idx = i32::cast_from(ts[1]);
                         let bc = i32::cast_from(ts[2]);
-                        if dist >= f64::new(1e29) {
+                        if dist >= 1e29f64 {
                             local_alive = u32::new(0);
                             lc_leak += 1;
                         } else {
@@ -399,7 +402,7 @@ fn const_xs_kernel(
                         let nu_bar =
                             fdata[(mat_xs_off + u32::cast_from(mat) * 4u32 + 3u32) as usize];
 
-                        if sigma_t <= f64::new(0.0) {
+                        if sigma_t <= 0.0f64 {
                             local_alive = u32::new(0);
                             lc_leak += 1;
                         } else {
@@ -438,7 +441,7 @@ fn const_xs_kernel(
                             let surf_idx = i32::cast_from(ts[1]);
                             let bc = i32::cast_from(ts[2]);
 
-                            if dist >= f64::new(1e29) {
+                            if dist >= 1e29f64 {
                                 local_alive = u32::new(0);
                                 lc_leak += 1;
                             } else {
@@ -450,7 +453,7 @@ fn const_xs_kernel(
                                     let xi_react = pcg_uniform(&mut lrng) * sigma_t;
                                     if xi_react < sigma_a {
                                         lc_abs += 1;
-                                        if sigma_a > f64::new(0.0) {
+                                        if sigma_a > 0.0f64 {
                                             let pf = sigma_f / sigma_a;
                                             if pcg_uniform(&mut lrng) < pf {
                                                 let xi = pcg_uniform(&mut lrng);
@@ -474,8 +477,8 @@ fn const_xs_kernel(
                                         local_alive = u32::new(0);
                                     } else {
                                         let mu = 2.0 * pcg_uniform(&mut lrng) - 1.0;
-                                        let phi = 2.0 * 3.141592653589793 * pcg_uniform(&mut lrng);
-                                        let sq = (f64::new(1.0) - mu * mu).sqrt();
+                                        let phi = 2.0 * PI_XS * pcg_uniform(&mut lrng);
+                                        let sq = (1.0f64 - mu * mu).sqrt();
                                         ddir[0] = sq * phi.cos();
                                         ddir[1] = sq * phi.sin();
                                         ddir[2] = mu;
@@ -635,6 +638,7 @@ pub fn const_xs_transport<R: Runtime>(
     let threads = 64u32;
     let blocks = n.div_ceil(threads as usize) as u32;
 
+    // SAFETY: buffer lengths match their allocations (pos/dir 3n, rng 2n, alive n, fis 3*fis_capacity, atomics 6); the kernel guards on `tid < n` and on the bank capacity before writing.
     unsafe {
         const_xs_kernel::launch::<R>(
             &client,

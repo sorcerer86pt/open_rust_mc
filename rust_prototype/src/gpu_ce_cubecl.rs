@@ -335,8 +335,8 @@ fn rx_interp(
         let e_hi = fdata[(grid_off + idx + 1u32) as usize];
         let xs_hi = fdata[(base + idx + 1u32) as usize];
         if e_hi > e_lo {
-            if xs_lo > f64::new(0.0) {
-                if xs_hi > f64::new(0.0) {
+            if xs_lo > 0.0f64 {
+                if xs_hi > 0.0f64 {
                     // log-log, clamped to [0, 1] like
                     // `ReactionKernel::reconstruct_interp`'s caller does
                     // (`log_frac.clamp(0.0, 1.0)` in xs_provider.rs) —
@@ -345,8 +345,8 @@ fn rx_interp(
                     // would otherwise extrapolate the power law instead
                     // of holding the boundary value.
                     let f_raw = (energy / e_lo).ln() / (e_hi / e_lo).ln();
-                    let f_hi = select(f_raw > f64::new(1.0), f64::new(1.0), f_raw);
-                    let f = select(f_hi < f64::new(0.0), f64::new(0.0), f_hi);
+                    let f_hi = select(f_raw > 1.0f64, 1.0f64, f_raw);
+                    let f = select(f_hi < 0.0f64, 0.0f64, f_hi);
                     let ratio = xs_hi / xs_lo;
                     out = xs_lo * (f * ratio.ln()).exp();
                 } else {
@@ -379,9 +379,9 @@ fn ce_total_micro_kernel(
         let grid_off = u32::cast_from(idata[(hdr_base + H_GRID_OFF as u32) as usize]);
         let n_e = u32::cast_from(idata[(hdr_base + H_N_E as u32) as usize]);
         let idx = energy_index(fdata, grid_off, n_e, e);
-        let mut tot = f64::new(0.0);
+        let mut tot = f64::new(0.0_f32);
         for r in 0..N_RX as u32 {
-            tot = tot + rx_interp(idata, fdata, hdr_base, r, idx, e);
+            tot += rx_interp(idata, fdata, hdr_base, r, idx, e);
         }
         out[tid] = tot;
     }
@@ -399,10 +399,11 @@ pub fn total_micro_xs<R: Runtime>(
     let idata_h = client.create_from_slice(i32::as_bytes(&packed.idata));
     let fdata_h = client.create_from_slice(f64::as_bytes(&packed.fdata));
     let e_h = client.create_from_slice(f64::as_bytes(energies));
-    let out_h = client.empty(n * core::mem::size_of::<f64>());
+    let out_h = client.empty(std::mem::size_of_val(energies));
 
     let threads = 64u32;
     let blocks = n.div_ceil(threads as usize) as u32;
+    // SAFETY: every buffer is passed with the element count it was allocated with, and the kernel only touches index `tid` after checking it against the output length.
     unsafe {
         ce_total_micro_kernel::launch::<R>(
             &client,
@@ -524,10 +525,10 @@ fn sample_mu_bin(
         let mu_hi = fdata[(mu_off + doff + idx + 1u32) as usize];
         let dmu = mu_hi - mu_lo;
         let dc = cdf_hi - cdf_lo;
-        if dc.abs() < f64::new(1e-15) {
+        if dc.abs() < 1e-15f64 {
             out = clamp_mu(mu_lo);
         } else {
-            if dmu.abs() < f64::new(1e-15) {
+            if dmu.abs() < 1e-15f64 {
                 out = clamp_mu(mu_lo);
             } else {
                 if hist == 1i32 {
@@ -540,20 +541,20 @@ fn sample_mu_bin(
                     let a = (pdf_hi - pdf_lo) / (2.0 * dmu);
                     let b = pdf_lo;
                     let c = cdf_lo - xi;
-                    let mut x = f64::new(0.0);
-                    if a.abs() < f64::new(1e-14) {
-                        if b.abs() < f64::new(1e-30) {
+                    let mut x = f64::new(0.0_f32);
+                    if a.abs() < 1e-14f64 {
+                        if b.abs() < 1e-30f64 {
                             x = (xi - cdf_lo) / dc * dmu;
                         } else {
                             x = -c / b;
                         }
                     } else {
                         let disc = b * b - 4.0 * a * c;
-                        let sq = select(disc > f64::new(0.0), disc, f64::new(0.0)).sqrt();
+                        let sq = select(disc > 0.0f64, disc, 0.0f64).sqrt();
                         // physical root in [0, dmu]
                         let x1 = (-b + sq) / (2.0 * a);
                         let x2 = (-b - sq) / (2.0 * a);
-                        let x1_ok = x1 >= f64::new(0.0) && x1 <= dmu;
+                        let x1_ok = x1 >= 0.0f64 && x1 <= dmu;
                         x = select(x1_ok, x1, x2);
                     }
                     out = clamp_mu(mu_lo + x);
@@ -566,8 +567,8 @@ fn sample_mu_bin(
 
 #[cube]
 fn clamp_mu(m: f64) -> f64 {
-    let lo = select(m > f64::new(-1.0), m, f64::new(-1.0));
-    select(lo < f64::new(1.0), lo, f64::new(1.0))
+    let lo = select(m > -1.0f64, m, -1.0f64);
+    select(lo < 1.0f64, lo, 1.0f64)
 }
 
 /// Sample an elastic μ at incident `energy` for the packed nuclide,
@@ -662,9 +663,10 @@ pub fn sample_mu_gpu<R: Runtime>(
     let e_h = client.create_from_slice(f64::as_bytes(energy));
     let xb_h = client.create_from_slice(f64::as_bytes(xi_bin));
     let xm_h = client.create_from_slice(f64::as_bytes(xi_mu));
-    let out_h = client.empty(n * core::mem::size_of::<f64>());
+    let out_h = client.empty(std::mem::size_of_val(energy));
     let threads = 64u32;
     let blocks = n.div_ceil(threads as usize) as u32;
+    // SAFETY: every buffer is passed with the element count it was allocated with, and the kernel only touches index `tid` after checking it against the output length.
     unsafe {
         ce_sample_mu_kernel::launch::<R>(
             &client,
@@ -857,7 +859,7 @@ pub fn pack_fission(f: &FissionCe) -> PackedFission {
 /// Mirrors WattLaw::lookup_lin_lin.
 #[cube]
 fn fis_lin_lin(fdata: &Array<f64>, goff: u32, voff: u32, n: u32, e: f64) -> f64 {
-    let mut out = f64::new(0.0);
+    let mut out = f64::new(0.0_f32);
     if n >= 1u32 {
         let g0 = fdata[goff as usize];
         let glast = fdata[(goff + n - 1u32) as usize];
@@ -904,7 +906,7 @@ fn fis_sample_eout_bin(
     dlen: u32,
     xi: f64,
 ) -> f64 {
-    let mut out = f64::new(1.0e6);
+    let mut out = f64::new(1.0e6_f32);
     if dlen >= 2u32 {
         let mut lo = u32::new(0);
         let mut hi = dlen - 1u32;
@@ -924,21 +926,21 @@ fn fis_sample_eout_bin(
         let e_lo = fdata[(eout_off + doff + idx) as usize];
         let e_hi = fdata[(eout_off + doff + idx + 1u32) as usize];
         let de = e_hi - e_lo;
-        if (cdf_hi - cdf_lo).abs() < f64::new(1e-15) {
+        if (cdf_hi - cdf_lo).abs() < 1e-15f64 {
             out = e_lo;
         } else {
             let p_lo = fdata[(pdf_off + doff + idx) as usize];
             let p_hi = fdata[(pdf_off + doff + idx + 1u32) as usize];
             // quadratic when pdf present & de>0, else linear.
-            let use_quad = de > f64::new(0.0) && (p_lo > f64::new(0.0) || p_hi > f64::new(0.0));
+            let use_quad = de > 0.0f64 && (p_lo > 0.0f64 || p_hi > 0.0f64);
             if use_quad {
                 let m = (p_hi - p_lo) / de;
                 let dc = xi - cdf_lo;
-                if m.abs() < f64::new(1e-30) {
+                if m.abs() < 1e-30f64 {
                     out = e_lo + dc / p_lo;
                 } else {
                     let disc = p_lo * p_lo + 2.0 * m * dc;
-                    let sq = select(disc > f64::new(0.0), disc, f64::new(0.0)).sqrt();
+                    let sq = select(disc > 0.0f64, disc, 0.0f64).sqrt();
                     out = e_lo + (sq - p_lo) / m;
                 }
             } else {
@@ -947,7 +949,7 @@ fn fis_sample_eout_bin(
             }
         }
     }
-    let floor = f64::new(1e-5);
+    let floor = f64::new(1e-5_f32);
     select(out > floor, out, floor)
 }
 
@@ -1025,15 +1027,15 @@ fn fis_sample_energy(
                     let eb_hi = fdata[(eout_off + doff_b + dlen_b - 1u32) as usize];
                     let el_lo = fdata[(eout_off + doff_l) as usize];
                     let el_hi = fdata[(eout_off + doff_l + dlen_l - 1u32) as usize];
-                    let e1 = (f64::new(1.0) - r) * ea_lo + r * eb_lo;
-                    let ek = (f64::new(1.0) - r) * ea_hi + r * eb_hi;
+                    let e1 = (1.0f64 - r) * ea_lo + r * eb_lo;
+                    let ek = (1.0f64 - r) * ea_hi + r * eb_hi;
                     let span = el_hi - el_lo;
                     let adjusted = select(
-                        span.abs() < f64::new(1e-30),
+                        span.abs() < 1e-30f64,
                         e_out,
                         e1 + (e_out - el_lo) * (ek - e1) / span,
                     );
-                    let floor = f64::new(1e-5);
+                    let floor = f64::new(1e-5_f32);
                     out = select(adjusted > floor, adjusted, floor);
                 }
             }
@@ -1042,7 +1044,7 @@ fn fis_sample_energy(
         let pa_e = u32::cast_from(idata[F_PA_E_OFF]);
         let pa_n = u32::cast_from(idata[F_PA_N]);
         let pa_v = u32::cast_from(idata[F_PA_V_OFF]);
-        let max_e = select(e_in - u > f64::new(1e-5), e_in - u, f64::new(1e-5));
+        let max_e = select(e_in - u > 1e-5f64, e_in - u, 1e-5f64);
         if law == 1i32 {
             // Watt.
             let pb_e = u32::cast_from(idata[F_PB_E_OFF]);
@@ -1050,7 +1052,7 @@ fn fis_sample_energy(
             let pb_v = u32::cast_from(idata[F_PB_V_OFF]);
             let a = fis_lin_lin(fdata, pa_e, pa_v, pa_n, e_in);
             let b = fis_lin_lin(fdata, pb_e, pb_v, pb_n, e_in);
-            let mut acc = f64::new(0.0);
+            let mut acc = f64::new(0.0_f32);
             let mut done = false;
             for _i in 0..128u32 {
                 if !done {
@@ -1058,12 +1060,12 @@ fn fis_sample_energy(
                     let xi2 = ce_uniform_f(rng);
                     let xi3 = fmax_small(ce_uniform_f(rng));
                     let xi4 = ce_uniform_f(rng);
-                    let c = (f64::new(1.5707963267948966) * xi2).cos();
+                    let c = (FRAC_PI_2_CE * xi2).cos();
                     let w = -a * (xi1.ln() + c * c * xi3.ln());
                     let term = a * a * b / 4.0;
                     let e_out = w + term + (2.0 * xi4 - 1.0) * (a * a * b * w).sqrt();
                     acc = e_out;
-                    if e_out > f64::new(0.0) && e_out <= max_e {
+                    if e_out > 0.0f64 && e_out <= max_e {
                         done = true;
                     }
                 }
@@ -1073,11 +1075,11 @@ fn fis_sample_energy(
             // last attempted draw, mirroring `WattLaw::sample`'s safety
             // valve — not a fixed sentinel energy.
             let clamped_hi = select(acc > max_e, max_e, acc);
-            out = select(clamped_hi > f64::new(1e-5), clamped_hi, f64::new(1e-5));
+            out = select(clamped_hi > 1e-5f64, clamped_hi, 1e-5f64);
         } else {
             // Maxwell (law 2) or Evaporation (law 3): pa = θ table.
             let theta = fis_lin_lin(fdata, pa_e, pa_v, pa_n, e_in);
-            let mut acc = f64::new(0.0);
+            let mut acc = f64::new(0.0_f32);
             let mut done = false;
             for _i in 0..128u32 {
                 if !done {
@@ -1088,13 +1090,13 @@ fn fis_sample_energy(
                         law == 2i32,
                         -theta
                             * (xi1.ln()
-                                + (f64::new(1.5707963267948966) * xi2).cos()
-                                    * (f64::new(1.5707963267948966) * xi2).cos()
+                                + (FRAC_PI_2_CE * xi2).cos()
+                                    * (FRAC_PI_2_CE * xi2).cos()
                                     * xi3.ln()),
                         -theta * (xi1 * xi2).ln(),
                     );
                     acc = e_out;
-                    if e_out > f64::new(0.0) && e_out <= max_e {
+                    if e_out > 0.0f64 && e_out <= max_e {
                         done = true;
                     }
                 }
@@ -1102,7 +1104,7 @@ fn fis_sample_energy(
             // Same exhaustion-clamp as the Watt branch above, mirroring
             // `MaxwellLaw::sample_maxwell` / `sample_evaporation`.
             let clamped_hi = select(acc > max_e, max_e, acc);
-            out = select(clamped_hi > f64::new(1e-5), clamped_hi, f64::new(1e-5));
+            out = select(clamped_hi > 1e-5f64, clamped_hi, 1e-5f64);
         }
     }
     out
@@ -1126,7 +1128,7 @@ fn ce_uniform_f(rng: &mut Array<u64>) -> f64 {
 
 #[cube]
 fn fmax_small(x: f64) -> f64 {
-    select(x > f64::new(1e-300), x, f64::new(1e-300))
+    select(x > 1e-300f64, x, 1e-300f64)
 }
 
 /// Test kernel: one fission E_out per thread at the given incident
@@ -1168,9 +1170,10 @@ pub fn sample_fission_gpu<R: Runtime>(
     let fdata_h = client.create_from_slice(f64::as_bytes(&packed.fdata));
     let e_h = client.create_from_slice(f64::as_bytes(e_in));
     let rng_h = client.create_from_slice(u64::as_bytes(&rng_flat));
-    let out_h = client.empty(n * core::mem::size_of::<f64>());
+    let out_h = client.empty(std::mem::size_of_val(e_in));
     let threads = 64u32;
     let blocks = n.div_ceil(threads as usize) as u32;
+    // SAFETY: every buffer is passed with the element count it was allocated with, and the kernel only touches index `tid` (and `2*tid+1` in `rng`, sized 2n) after checking it against the output length.
     unsafe {
         ce_sample_fis_kernel::launch::<R>(
             &client,
@@ -1456,7 +1459,8 @@ pub fn pack_ce_full(
 
 // ── Fused CE transport kernel ───────────────────────────────────────
 
-const PI_CE: f64 = 3.141592653589793;
+const PI_CE: f64 = core::f64::consts::PI;
+const FRAC_PI_2_CE: f64 = core::f64::consts::FRAC_PI_2;
 const KB_EV: f64 = 8.617333262e-5; // Boltzmann, eV/K
 
 /// Look up macroscopic Σ for one nuclide at energy `e`, channel `rx`,
@@ -1487,11 +1491,11 @@ fn ce_macro_rx(
         let e_hi = fdata[(grid_off + idx + 1u32) as usize];
         let xs_hi = fdata[(base + idx + 1u32) as usize];
         if e_hi > e_lo {
-            if xs_lo > f64::new(0.0) && xs_hi > f64::new(0.0) {
+            if xs_lo > 0.0f64 && xs_hi > 0.0f64 {
                 // Clamped log-log — see `rx_interp`'s matching comment.
                 let f_raw = (e / e_lo).ln() / (e_hi / e_lo).ln();
-                let f_hi = select(f_raw > f64::new(1.0), f64::new(1.0), f_raw);
-                let f = select(f_hi < f64::new(0.0), f64::new(0.0), f_hi);
+                let f_hi = select(f_raw > 1.0f64, 1.0f64, f_raw);
+                let f = select(f_hi < 0.0f64, 0.0f64, f_hi);
                 out = xs_lo * (f * (xs_hi / xs_lo).ln()).exp();
             } else {
                 let frac = (e - e_lo) / (e_hi - e_lo);
@@ -1523,11 +1527,11 @@ fn ce_elastic_scatter(
     dir: &mut Array<f64>,
 ) -> f64 {
     // free-gas target velocity components (0 if E above thermal cutoff).
-    let mut vtx = f64::new(0.0);
-    let mut vty = f64::new(0.0);
-    let mut vtz = f64::new(0.0);
-    let kt = select(cell_kt > f64::new(0.0), cell_kt, f64::new(600.0) * KB_EV);
-    if e_in < f64::new(400.0) * kt {
+    let mut vtx = f64::new(0.0_f32);
+    let mut vty = f64::new(0.0_f32);
+    let mut vtz = f64::new(0.0_f32);
+    let kt = select(cell_kt > 0.0f64, cell_kt, 600.0f64 * KB_EV);
+    if e_in < 400.0f64 * kt {
         let sigma = (kt / a).sqrt();
         let u1 = fmax_small(ce_uniform_f(rng));
         let u2 = ce_uniform_f(rng);
@@ -1547,8 +1551,8 @@ fn ce_elastic_scatter(
     let vry = vny - vty;
     let vrz = vnz - vtz;
     let vr2 = vrx * vrx + vry * vry + vrz * vrz;
-    let vr = select(vr2 > f64::new(1e-40), vr2.sqrt(), f64::new(1e-20));
-    let ia1 = f64::new(1.0) / (f64::new(1.0) + a);
+    let vr = select(vr2 > 1e-40f64, vr2.sqrt(), 1e-20f64);
+    let ia1 = 1.0f64 / (1.0f64 + a);
     let vcx = (vnx + a * vtx) * ia1;
     let vcy = (vny + a * vty) * ia1;
     let vcz = (vnz + a * vtz) * ia1;
@@ -1579,11 +1583,11 @@ fn ce_elastic_scatter(
     let voutz = vcz + vcn * rel[2];
     let vout2 = voutx * voutx + vouty * vouty + voutz * voutz;
     let e_out = 0.5 * vout2;
-    let vout = select(vout2 > f64::new(1e-40), vout2.sqrt(), f64::new(1e-20));
+    let vout = select(vout2 > 1e-40f64, vout2.sqrt(), 1e-20f64);
     dir[0] = voutx / vout;
     dir[1] = vouty / vout;
     dir[2] = voutz / vout;
-    select(e_out > f64::new(1e-5), e_out, f64::new(1e-5))
+    select(e_out > 1e-5f64, e_out, 1e-5f64)
 }
 
 /// Rotate unit vector `dir` (len 3) by polar cosine `mu` and azimuth `phi`.
@@ -1592,18 +1596,18 @@ fn rotate_dir_ce(dir: &mut Array<f64>, mu: f64, phi: f64) {
     let u = dir[0];
     let v = dir[1];
     let w = dir[2];
-    let s = (f64::new(1.0) - mu * mu).sqrt();
+    let s = (1.0f64 - mu * mu).sqrt();
     let cphi = phi.cos();
     let sphi = phi.sin();
-    let perp = (f64::new(1.0) - w * w).sqrt();
-    if perp > f64::new(1e-10) {
+    let perp = (1.0f64 - w * w).sqrt();
+    if perp > 1e-10f64 {
         dir[0] = mu * u + s * (cphi * u * w - sphi * v) / perp;
         dir[1] = mu * v + s * (cphi * v * w + sphi * u) / perp;
         dir[2] = mu * w - s * cphi * perp;
     } else {
         dir[0] = s * cphi;
         dir[1] = s * sphi;
-        dir[2] = select(w > f64::new(0.0), mu, -mu);
+        dir[2] = select(w > 0.0f64, mu, -mu);
     }
 }
 
@@ -1740,15 +1744,15 @@ fn fis_sample_energy_base(
                     let eb_hi = fdata[(eout_off + doff_b + dlen_b - 1u32) as usize];
                     let el_lo = fdata[(eout_off + doff_l) as usize];
                     let el_hi = fdata[(eout_off + doff_l + dlen_l - 1u32) as usize];
-                    let e1 = (f64::new(1.0) - r) * ea_lo + r * eb_lo;
-                    let ek = (f64::new(1.0) - r) * ea_hi + r * eb_hi;
+                    let e1 = (1.0f64 - r) * ea_lo + r * eb_lo;
+                    let ek = (1.0f64 - r) * ea_hi + r * eb_hi;
                     let span = el_hi - el_lo;
                     let adjusted = select(
-                        span.abs() < f64::new(1e-30),
+                        span.abs() < 1e-30f64,
                         e_out,
                         e1 + (e_out - el_lo) * (ek - e1) / span,
                     );
-                    let floor = f64::new(1e-5);
+                    let floor = f64::new(1e-5_f32);
                     out = select(adjusted > floor, adjusted, floor);
                 }
             }
@@ -1757,14 +1761,14 @@ fn fis_sample_energy_base(
         let pa_e = fbase + u32::cast_from(idata[(ibase + F_PA_E_OFF as u32) as usize]);
         let pa_n = u32::cast_from(idata[(ibase + F_PA_N as u32) as usize]);
         let pa_v = fbase + u32::cast_from(idata[(ibase + F_PA_V_OFF as u32) as usize]);
-        let max_e = select(e_in - u > f64::new(1e-5), e_in - u, f64::new(1e-5));
+        let max_e = select(e_in - u > 1e-5f64, e_in - u, 1e-5f64);
         if law == 1i32 {
             let pb_e = fbase + u32::cast_from(idata[(ibase + F_PB_E_OFF as u32) as usize]);
             let pb_n = u32::cast_from(idata[(ibase + F_PB_N as u32) as usize]);
             let pb_v = fbase + u32::cast_from(idata[(ibase + F_PB_V_OFF as u32) as usize]);
             let a = fis_lin_lin(fdata, pa_e, pa_v, pa_n, e_in);
             let b = fis_lin_lin(fdata, pb_e, pb_v, pb_n, e_in);
-            let mut acc = f64::new(0.0);
+            let mut acc = f64::new(0.0_f32);
             let mut done = false;
             for _i in 0..128u32 {
                 if !done {
@@ -1772,12 +1776,12 @@ fn fis_sample_energy_base(
                     let xi2 = ce_uniform_f(rng);
                     let xi3 = fmax_small(ce_uniform_f(rng));
                     let xi4 = ce_uniform_f(rng);
-                    let c = (f64::new(1.5707963267948966) * xi2).cos();
+                    let c = (FRAC_PI_2_CE * xi2).cos();
                     let w = -a * (xi1.ln() + c * c * xi3.ln());
                     let term = a * a * b / 4.0;
                     let e_out = w + term + (2.0 * xi4 - 1.0) * (a * a * b * w).sqrt();
                     acc = e_out;
-                    if e_out > f64::new(0.0) && e_out <= max_e {
+                    if e_out > 0.0f64 && e_out <= max_e {
                         done = true;
                     }
                 }
@@ -1785,24 +1789,24 @@ fn fis_sample_energy_base(
             // Clamp into [1e-5, max_e] — see `fis_sample_energy`'s Watt
             // branch for the rationale (mirrors `WattLaw::sample`).
             let clamped_hi = select(acc > max_e, max_e, acc);
-            out = select(clamped_hi > f64::new(1e-5), clamped_hi, f64::new(1e-5));
+            out = select(clamped_hi > 1e-5f64, clamped_hi, 1e-5f64);
         } else {
             let theta = fis_lin_lin(fdata, pa_e, pa_v, pa_n, e_in);
-            let mut acc = f64::new(0.0);
+            let mut acc = f64::new(0.0_f32);
             let mut done = false;
             for _i in 0..128u32 {
                 if !done {
                     let xi1 = fmax_small(ce_uniform_f(rng));
                     let xi2 = ce_uniform_f(rng);
                     let xi3 = fmax_small(ce_uniform_f(rng));
-                    let cc = (f64::new(1.5707963267948966) * xi2).cos();
+                    let cc = (FRAC_PI_2_CE * xi2).cos();
                     let e_out = select(
                         law == 2i32,
                         -theta * (xi1.ln() + cc * cc * xi3.ln()),
                         -theta * (xi1 * xi2).ln(),
                     );
                     acc = e_out;
-                    if e_out > f64::new(0.0) && e_out <= max_e {
+                    if e_out > 0.0f64 && e_out <= max_e {
                         done = true;
                     }
                 }
@@ -1810,7 +1814,7 @@ fn fis_sample_energy_base(
             // Same exhaustion-clamp as above, mirroring
             // `MaxwellLaw::sample_maxwell` / `sample_evaporation`.
             let clamped_hi = select(acc > max_e, max_e, acc);
-            out = select(clamped_hi > f64::new(1e-5), clamped_hi, f64::new(1e-5));
+            out = select(clamped_hi > 1e-5f64, clamped_hi, 1e-5f64);
         }
     }
     out
@@ -2005,7 +2009,7 @@ fn ce_transport_kernel(
                     let dist = ts[0];
                     let surf_idx = i32::cast_from(ts[1]);
                     let bc = i32::cast_from(ts[2]);
-                    if dist >= f64::new(1e29) {
+                    if dist >= 1e29f64 {
                         alive = u32::new(0);
                         lc_leak += 1;
                     } else {
@@ -2036,7 +2040,7 @@ fn ce_transport_kernel(
                     let list_off = u32::cast_from(idata[mtab as usize]);
                     let list_len = u32::cast_from(idata[(mtab + 1u32) as usize]);
                     let cell_kt = mat_kt[mat as usize];
-                    let mut sum_t = f64::new(0.0);
+                    let mut sum_t = f64::new(0.0_f32);
                     for j in 0..list_len {
                         let ni = u32::cast_from(idata[(matnucidx_i + list_off + j) as usize]);
                         let nd = fdata[(matnucden_f + list_off + j) as usize];
@@ -2086,14 +2090,10 @@ fn ce_transport_kernel(
                             RX_N2N as u32,
                             e,
                         );
-                        sum_t = sum_t + nd * st;
+                        sum_t += nd * st;
                     }
                     let xi_coll = fmax_small(ce_uniform_f(&mut lrng));
-                    let d_coll = select(
-                        sum_t > f64::new(0.0),
-                        -(xi_coll.ln()) / sum_t,
-                        f64::new(1e30),
-                    );
+                    let d_coll = select(sum_t > 0.0f64, -(xi_coll.ln()) / sum_t, 1e30f64);
                     trace_step(
                         idata,
                         fdata,
@@ -2127,7 +2127,7 @@ fn ce_transport_kernel(
                     let dist = ts[0];
                     let surf_idx = i32::cast_from(ts[1]);
                     let bc = i32::cast_from(ts[2]);
-                    if dist >= f64::new(1e29) {
+                    if dist >= 1e29f64 {
                         alive = u32::new(0);
                         lc_leak += 1;
                     } else {
@@ -2139,7 +2139,7 @@ fn ce_transport_kernel(
                             lc_coll += 1;
                             // pick nuclide ∝ Σ_t,nuc.
                             let xi_nuc = ce_uniform_f(&mut lrng) * sum_t;
-                            let mut cum = f64::new(0.0);
+                            let mut cum = f64::new(0.0_f32);
                             let mut hit_local = u32::new(0);
                             let mut found = false;
                             for j in 0..list_len {
@@ -2194,7 +2194,7 @@ fn ce_transport_kernel(
                                         RX_N2N as u32,
                                         e,
                                     );
-                                    cum = cum + nd * st;
+                                    cum += nd * st;
                                     if xi_nuc < cum {
                                         hit_local = j;
                                         found = true;
@@ -2256,8 +2256,8 @@ fn ce_transport_kernel(
                                 e,
                             );
                             let s_tot = s_el + s_inel + s_n2n + s_fis + s_cap;
-                            let xi_rxn = ce_uniform_f(&mut lrng)
-                                * select(s_tot > f64::new(0.0), s_tot, f64::new(1.0));
+                            let xi_rxn =
+                                ce_uniform_f(&mut lrng) * select(s_tot > 0.0f64, s_tot, 1.0f64);
                             let a = fdata[(awr_f + hit_ni) as usize];
 
                             if xi_rxn < s_el {
@@ -2415,9 +2415,9 @@ fn ce_nu(
         nuc_hdr,
         ni,
         RX_FISSION as u32,
-        f64::new(1.0e6),
+        1.0e6f64,
     );
-    select(s_fis > f64::new(0.0), f64::new(2.5), f64::new(0.0))
+    select(s_fis > 0.0f64, 2.5f64, 0.0f64)
 }
 
 /// Result of one CE generation.
@@ -2474,6 +2474,7 @@ pub fn ce_generation<R: Runtime>(
 
     let threads = 64u32;
     let blocks = n.div_ceil(threads as usize) as u32;
+    // SAFETY: buffer lengths match their allocations (pos/dir 3n, rng 2n, ein n, counters 4, bank fis_cap); threads with `tid >= n_particles` return at once and bank writes are guarded by `slot < fis_cap`.
     unsafe {
         ce_transport_kernel::launch::<R>(
             &client,

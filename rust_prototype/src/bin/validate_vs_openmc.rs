@@ -120,7 +120,7 @@ fn main() {
     let log_mat = data.to_log_matrix();
     let svd = decompose::svd(&log_mat, n_e, n_t);
 
-    println!("\n  Singular values: {:?}", &svd.s);
+    println!("\n  Singular values: {:?}", svd.s);
 
     for k in 2..=n_t.min(6) {
         let recon_log = svd.reconstruct_log(k);

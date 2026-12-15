@@ -302,7 +302,7 @@ fn run_npy(dir: &std::path::Path, prefix: &str) {
     let n_t = factors.vt.dim().1;
 
     println!("Loaded in {load_ms:.1} ms: N_E={n_e}, rank={full_rank}, N_T={n_t}");
-    println!("Singular values: {:?}\n", &factors.s);
+    println!("Singular values: {:?}\n", factors.s);
 
     let iters = 100_u32;
 
