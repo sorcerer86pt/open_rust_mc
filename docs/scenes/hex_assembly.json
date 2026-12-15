@@ -1,0 +1,679 @@
+{
+ "_doc": "Illustrative VVER-style hex assembly for the README render: 114 fuel pins, 13 guide tubes, pitch 1.275 cm, flat-top (orientation Y). Not a benchmark.",
+ "scene": {
+  "surfaces": [
+   {
+    "type": "CylinderZ",
+    "center_x": 0.0,
+    "center_y": 0.0,
+    "radius": 0.3785,
+    "bc": "Transmission"
+   },
+   {
+    "type": "CylinderZ",
+    "center_x": 0.0,
+    "center_y": 0.0,
+    "radius": 0.455,
+    "bc": "Transmission"
+   },
+   {
+    "type": "CylinderZ",
+    "center_x": 0.0,
+    "center_y": 0.0,
+    "radius": 0.545,
+    "bc": "Transmission"
+   },
+   {
+    "type": "CylinderZ",
+    "center_x": 0.0,
+    "center_y": 0.0,
+    "radius": 0.63,
+    "bc": "Transmission"
+   },
+   {
+    "type": "Plane",
+    "normal": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "offset": 7.361215932167729,
+    "bc": "Vacuum"
+   },
+   {
+    "type": "Plane",
+    "normal": [
+     0.5000000000000001,
+     0.8660254037844386,
+     0.0
+    ],
+    "offset": 7.361215932167729,
+    "bc": "Vacuum"
+   },
+   {
+    "type": "Plane",
+    "normal": [
+     -0.4999999999999998,
+     0.8660254037844387,
+     0.0
+    ],
+    "offset": 7.361215932167729,
+    "bc": "Vacuum"
+   },
+   {
+    "type": "Plane",
+    "normal": [
+     -1.0,
+     1.2246467991473532e-16,
+     0.0
+    ],
+    "offset": 7.361215932167729,
+    "bc": "Vacuum"
+   },
+   {
+    "type": "Plane",
+    "normal": [
+     -0.5000000000000004,
+     -0.8660254037844385,
+     0.0
+    ],
+    "offset": 7.361215932167729,
+    "bc": "Vacuum"
+   },
+   {
+    "type": "Plane",
+    "normal": [
+     0.5000000000000001,
+     -0.8660254037844386,
+     0.0
+    ],
+    "offset": 7.361215932167729,
+    "bc": "Vacuum"
+   },
+   {
+    "type": "PlaneZ",
+    "z0": -9.5,
+    "bc": "Vacuum"
+   },
+   {
+    "type": "PlaneZ",
+    "z0": 9.5,
+    "bc": "Vacuum"
+   }
+  ],
+  "cells": [
+   {
+    "id": 0,
+    "region": {
+     "op": "HalfSpace",
+     "surface_idx": 0,
+     "positive": false
+    },
+    "fill": {
+     "type": "Material",
+     "material_idx": 0
+    }
+   },
+   {
+    "id": 1,
+    "region": {
+     "op": "Intersection",
+     "left": {
+      "op": "HalfSpace",
+      "surface_idx": 0,
+      "positive": true
+     },
+     "right": {
+      "op": "HalfSpace",
+      "surface_idx": 1,
+      "positive": false
+     }
+    },
+    "fill": {
+     "type": "Material",
+     "material_idx": 1
+    }
+   },
+   {
+    "id": 2,
+    "region": {
+     "op": "HalfSpace",
+     "surface_idx": 1,
+     "positive": true
+    },
+    "fill": {
+     "type": "Material",
+     "material_idx": 2
+    }
+   },
+   {
+    "id": 3,
+    "region": {
+     "op": "HalfSpace",
+     "surface_idx": 2,
+     "positive": false
+    },
+    "fill": {
+     "type": "Material",
+     "material_idx": 2
+    }
+   },
+   {
+    "id": 4,
+    "region": {
+     "op": "Intersection",
+     "left": {
+      "op": "HalfSpace",
+      "surface_idx": 2,
+      "positive": true
+     },
+     "right": {
+      "op": "HalfSpace",
+      "surface_idx": 3,
+      "positive": false
+     }
+    },
+    "fill": {
+     "type": "Material",
+     "material_idx": 1
+    }
+   },
+   {
+    "id": 5,
+    "region": {
+     "op": "HalfSpace",
+     "surface_idx": 3,
+     "positive": true
+    },
+    "fill": {
+     "type": "Material",
+     "material_idx": 2
+    }
+   },
+   {
+    "id": 6,
+    "region": {
+     "op": "Union",
+     "left": {
+      "op": "HalfSpace",
+      "surface_idx": 0,
+      "positive": false
+     },
+     "right": {
+      "op": "HalfSpace",
+      "surface_idx": 0,
+      "positive": true
+     }
+    },
+    "fill": {
+     "type": "Material",
+     "material_idx": 2
+    }
+   },
+   {
+    "id": 7,
+    "region": {
+     "op": "Intersection",
+     "left": {
+      "op": "Intersection",
+      "left": {
+       "op": "Intersection",
+       "left": {
+        "op": "Intersection",
+        "left": {
+         "op": "Intersection",
+         "left": {
+          "op": "Intersection",
+          "left": {
+           "op": "Intersection",
+           "left": {
+            "op": "HalfSpace",
+            "surface_idx": 4,
+            "positive": false
+           },
+           "right": {
+            "op": "HalfSpace",
+            "surface_idx": 5,
+            "positive": false
+           }
+          },
+          "right": {
+           "op": "HalfSpace",
+           "surface_idx": 6,
+           "positive": false
+          }
+         },
+         "right": {
+          "op": "HalfSpace",
+          "surface_idx": 7,
+          "positive": false
+         }
+        },
+        "right": {
+         "op": "HalfSpace",
+         "surface_idx": 8,
+         "positive": false
+        }
+       },
+       "right": {
+        "op": "HalfSpace",
+        "surface_idx": 9,
+        "positive": false
+       }
+      },
+      "right": {
+       "op": "HalfSpace",
+       "surface_idx": 10,
+       "positive": true
+      }
+     },
+     "right": {
+      "op": "HalfSpace",
+      "surface_idx": 11,
+      "positive": false
+     }
+    },
+    "fill": {
+     "type": "HexLattice",
+     "hex_lattice_idx": 0
+    }
+   },
+   {
+    "id": 8,
+    "region": {
+     "op": "Complement",
+     "inner": {
+      "op": "Intersection",
+      "left": {
+       "op": "Intersection",
+       "left": {
+        "op": "Intersection",
+        "left": {
+         "op": "Intersection",
+         "left": {
+          "op": "Intersection",
+          "left": {
+           "op": "Intersection",
+           "left": {
+            "op": "Intersection",
+            "left": {
+             "op": "HalfSpace",
+             "surface_idx": 4,
+             "positive": false
+            },
+            "right": {
+             "op": "HalfSpace",
+             "surface_idx": 5,
+             "positive": false
+            }
+           },
+           "right": {
+            "op": "HalfSpace",
+            "surface_idx": 6,
+            "positive": false
+           }
+          },
+          "right": {
+           "op": "HalfSpace",
+           "surface_idx": 7,
+           "positive": false
+          }
+         },
+         "right": {
+          "op": "HalfSpace",
+          "surface_idx": 8,
+          "positive": false
+         }
+        },
+        "right": {
+         "op": "HalfSpace",
+         "surface_idx": 9,
+         "positive": false
+        }
+       },
+       "right": {
+        "op": "HalfSpace",
+        "surface_idx": 10,
+        "positive": true
+       }
+      },
+      "right": {
+       "op": "HalfSpace",
+       "surface_idx": 11,
+       "positive": false
+      }
+     }
+    },
+    "fill": {
+     "type": "Void"
+    }
+   }
+  ],
+  "universes": [
+   {
+    "id": 0,
+    "cell_indices": [
+     7,
+     8
+    ]
+   },
+   {
+    "id": 1,
+    "cell_indices": [
+     0,
+     1,
+     2
+    ]
+   },
+   {
+    "id": 2,
+    "cell_indices": [
+     3,
+     4,
+     5
+    ]
+   },
+   {
+    "id": 3,
+    "cell_indices": [
+     6
+    ]
+   }
+  ],
+  "hex_lattices": [
+   {
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "pitch_xy": 1.275,
+    "pitch_z": 20.0,
+    "n_rings": 7,
+    "n_axial": 1,
+    "orientation": "Y",
+    "universes": [
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     1,
+     2,
+     1,
+     1,
+     1,
+     1,
+     2,
+     1,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     2,
+     1,
+     1,
+     2,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     3,
+     3,
+     1,
+     2,
+     1,
+     2,
+     1,
+     1,
+     2,
+     1,
+     1,
+     2,
+     1,
+     2,
+     1,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     2,
+     1,
+     1,
+     2,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     1,
+     2,
+     1,
+     1,
+     1,
+     1,
+     2,
+     1,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3
+    ]
+   }
+  ],
+  "materials": [
+   {
+    "name": "UO2 fuel (4.4 wt% U-235)",
+    "temperature": 293.6,
+    "nuclides": [
+     {
+      "zaid": 92235,
+      "label": "U-235",
+      "atom_density": 0.00103
+     },
+     {
+      "zaid": 92238,
+      "label": "U-238",
+      "atom_density": 0.02214
+     },
+     {
+      "zaid": 8016,
+      "label": "O-16",
+      "atom_density": 0.04634
+     }
+    ],
+    "thermal_files": []
+   },
+   {
+    "name": "Zr cladding",
+    "temperature": 293.6,
+    "nuclides": [
+     {
+      "zaid": 40090,
+      "label": "Zr-90",
+      "atom_density": 0.0425
+     }
+    ],
+    "thermal_files": []
+   },
+   {
+    "name": "Light water",
+    "temperature": 293.6,
+    "nuclides": [
+     {
+      "zaid": 1001,
+      "label": "H-1",
+      "atom_density": 0.0668
+     },
+     {
+      "zaid": 8016,
+      "label": "O-16",
+      "atom_density": 0.0334
+     }
+    ],
+    "thermal_files": []
+   }
+  ],
+  "root_universe_id": 0
+ }
+}

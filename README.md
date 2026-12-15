@@ -58,7 +58,7 @@ memory. This engine is the measuring instrument behind those numbers.
 
 <a name="tests"></a>
 > **441** library tests pass (1 ignored) in CI on every push
-> (`cargo test --lib`). With `--features cuda`, 456 pass (1 ignored);
+> (`cargo test --lib`). With `--features cuda`, 457 pass (1 ignored);
 > those need an NVIDIA GPU and run locally.
 
 ## Highlights
@@ -113,6 +113,17 @@ transport kernels walk.
   fuel pins, guide tubes, and moderator resolved per-pixel.
 </em></p>
 
+<p align="center">
+  <img src="docs/images/cubecl_hex_assembly.png" width="40%" alt="Hex fuel assembly, GPU ray-cast preview">
+  <img src="docs/images/hex_assembly_2d.png" width="40%" alt="Hex fuel assembly, 2-D cross-section">
+</p>
+<p align="center"><em>
+  A VVER-style hex assembly: 114 fuel pins and 13 guide tubes on a
+  flat-top hex lattice. Left: 3-D GPU ray-cast; right: XY cross-section.
+  The scene is illustrative, not a benchmark
+  (<a href="docs/scenes/hex_assembly.json"><code>docs/scenes/hex_assembly.json</code></a>).
+</em></p>
+
 ```powershell
 # Cross-vendor GPU 3-D render (Vulkan / Metal / DX12 / CUDA / ROCm) — f64
 cargo run --release --bin preview_scene -- `
@@ -123,6 +134,11 @@ cargo run --release --bin preview_scene -- `
 cargo run --release --bin preview_scene -- `
     bench/icsbep/pwr_assembly_17x17.json data\endfb-viii.1-hdf5\neutron `
     --png-out assembly_xy.png --resolution 1400
+
+# Hex lattice, viewed from above to show the hex layout
+cargo run --release --bin preview_scene -- `
+    docs/scenes/hex_assembly.json data\endfb-viii.1-hdf5\neutron `
+    --cubecl-out hex.png --cam-azim 35 --cam-elev 60 --zoom 1.2
 ```
 
 ## Quick start
