@@ -8,6 +8,13 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Override rust_prototype/.cargo/config.toml's `target-cpu=native`.
+  # The cargo cache can restore a target/ dir built on a runner with a
+  # different CPU; native-tuned build scripts from it then crash with
+  # STATUS_ILLEGAL_INSTRUCTION. A fixed portable target avoids that
+  # (rustflags are part of cargo's fingerprint, so mismatched cached
+  # artifacts get rebuilt).
+  RUSTFLAGS: "-C target-cpu=x86-64-v2"
 
 jobs:
   rust:
